@@ -49,8 +49,6 @@ pub const APP_NAME: &str = "hbase";
 pub const FIELD_MANAGER: &str = "hbase-operator";
 pub const HBASE_OPERATOR_NAME: &str = "hbase.stackable.tech";
 
-// This constant is hard coded in hbase-entrypoint.sh
-// You need to change it there too.
 pub const CONFIG_DIR_NAME: &str = "/stackable/conf";
 
 pub const TLS_STORE_DIR: &str = "/stackable/tls";

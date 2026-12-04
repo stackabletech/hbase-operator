@@ -35,6 +35,7 @@ use crate::{
     crd::HbaseRole,
 };
 
+pub mod command;
 pub mod container;
 pub mod jvm;
 pub mod kerberos;
@@ -268,7 +269,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     use stackable_operator::{
-        k8s_openapi::api::{apps::v1::StatefulSetSpec, core::v1::PodSpec},
+        k8s_openapi::api::{
+            apps::v1::StatefulSetSpec,
+            core::v1::{Container, PodSpec},
+        },
         kube::Resource,
     };
     use strum::IntoEnumIterator;
@@ -277,7 +281,7 @@ mod tests {
         build,
         container::{
             HBASE_CONFIG_VOLUME_NAME, HBASE_CONTAINER_NAME, HDFS_DISCOVERY_VOLUME_NAME,
-            LOG_CONFIG_VOLUME_NAME, LOG_VOLUME_NAME, REGION_MOVER_OPTS_ENV, RUN_REGION_MOVER_ENV,
+            LOG_CONFIG_VOLUME_NAME, LOG_VOLUME_NAME,
         },
         kerberos::KERBEROS_VOLUME_NAME,
         opa::HbaseOpaConfig,
@@ -339,23 +343,13 @@ mod tests {
             .expect("the pod template should have a spec")
     }
 
-    /// The `hbase` container's environment variables, by name.
-    fn hbase_container_env(spec: &StatefulSetSpec) -> BTreeMap<String, String> {
+    /// The `hbase` container.
+    fn hbase_container(spec: &StatefulSetSpec) -> &Container {
         pod_spec(spec)
             .containers
             .iter()
             .find(|container| container.name == HBASE_CONTAINER_NAME.to_string())
             .expect("the hbase container should exist")
-            .env
-            .iter()
-            .flatten()
-            .map(|env_var| {
-                (
-                    env_var.name.clone(),
-                    env_var.value.clone().unwrap_or_default(),
-                )
-            })
-            .collect()
     }
 
     /// The pod volume names, in the order the pod template lists them.
@@ -419,30 +413,27 @@ mod tests {
         }
     }
 
-    /// The entrypoint runs under `set -u`, so every role carries both region-mover variables;
-    /// only RegionServers get values that run the mover (the fixture enables it for them).
+    /// Only RegionServers run the region mover in a preStop hook (the fixture enables it for
+    /// them).
     #[test]
-    fn every_role_sets_the_region_mover_variables() {
+    fn only_region_servers_get_the_region_mover_pre_stop_hook() {
         let cluster = rich_validated_cluster();
         let resources = build(&cluster, &test_utils::cluster_info()).expect("build succeeds");
 
         for role in HbaseRole::iter() {
-            let runs_the_mover = matches!(role, HbaseRole::RegionServer);
-            let env = hbase_container_env(stateful_set_spec(&resources, &cluster, &role));
+            let pre_stop_command = hbase_container(stateful_set_spec(&resources, &cluster, &role))
+                .lifecycle
+                .as_ref()
+                .and_then(|lifecycle| lifecycle.pre_stop.as_ref())
+                .and_then(|pre_stop| pre_stop.exec.as_ref())
+                .and_then(|exec| exec.command.as_ref());
 
-            let region_mover_opts_env = REGION_MOVER_OPTS_ENV.to_string();
             assert_eq!(
-                env.get(&region_mover_opts_env).map(|s| !s.is_empty()),
-                Some(runs_the_mover),
-                "{role:?} {region_mover_opts_env} is set, and non-empty only for region servers",
-            );
-
-            let run_region_mover_env = RUN_REGION_MOVER_ENV.to_string();
-            let expected_run = String::from(if runs_the_mover { "true" } else { "false" });
-            assert_eq!(
-                env.get(&run_region_mover_env),
-                Some(&expected_run),
-                "{role:?} {run_region_mover_env}",
+                pre_stop_command.is_some_and(|command| command
+                    .iter()
+                    .any(|arg| arg.contains("org.apache.hadoop.hbase.util.RegionMover"))),
+                matches!(role, HbaseRole::RegionServer),
+                "{role:?} runs the region mover in a preStop hook",
             );
         }
     }

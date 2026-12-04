@@ -1,19 +1,20 @@
 //! Build-side region-mover logic for the config: derives the `bin/hbase` region-mover
-//! CLI arguments from the merged config. Kept out of the `crd` module so it stays a pure API
-//! definition.
+//! CLI arguments from the merged config and the preStop hook script which runs it. Kept out of
+//! the `crd` module so it stays a pure API definition.
 
+use indoc::formatdoc;
 use shell_escape::escape;
-use stackable_operator::shared::time::Duration;
+use stackable_operator::{shared::time::Duration, v2::types::common::Port};
 
-use crate::controller::ValidatedRegionServerConfig;
+use crate::{controller::ValidatedRegionServerConfig, crd::LISTENER_VOLUME_DIR};
 
 /// Time reserved before the graceful shutdown deadline, subtracted from the configured timeout so
 /// the region move finishes before the pod is terminated.
 const DEFAULT_REGION_MOVER_DELTA_TO_SHUTDOWN: Duration = Duration::from_minutes_unchecked(1);
 
 /// Returns command line arguments to pass on to the region mover tool.
-/// The following arguments are excluded because they are already part of the
-/// hbase-entrypoint.sh script.
+/// The following arguments are excluded because they are added by
+/// [`region_mover_pre_stop_script`].
 /// The most important argument, '--regionserverhost' can only be computed on the Pod
 /// because it contains the pod's hostname.
 ///
@@ -51,11 +52,32 @@ pub fn region_mover_args(config: &ValidatedRegionServerConfig) -> String {
     }
 }
 
+/// Returns the script of the region server's preStop hook, which moves the regions to the other
+/// region servers before Kubernetes sends SIGTERM to the region server.
+///
+/// The hook counts towards the termination grace period, which is why [`region_mover_args`]
+/// reserves some of the graceful shutdown timeout for the region server's shutdown.
+///
+/// The output of a preStop hook is not part of the container log, so it is written to the stdout
+/// of the container's main process instead.
+pub fn region_mover_pre_stop_script(data_port: Port, region_mover_args: &str) -> String {
+    formatdoc! {"
+        HBASE_SERVICE_HOST=$(cat {LISTENER_VOLUME_DIR}/default-address/address)
+        echo 'Start unloading the regions' >> /proc/1/fd/1 2>&1
+        /stackable/hbase/bin/hbase org.apache.hadoop.hbase.util.RegionMover --regionserverhost \"${{HBASE_SERVICE_HOST}}:{data_port}\" --operation unload {region_mover_args} >> /proc/1/fd/1 2>&1
+        echo 'Done unloading the regions' >> /proc/1/fd/1 2>&1"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
 
-    use crate::{controller::build::region_mover::region_mover_args, test_utils};
+    use crate::{
+        controller::build::region_mover::{region_mover_args, region_mover_pre_stop_script},
+        crd::HBASE_REGIONSERVER_PORT,
+        test_utils,
+    };
 
     /// Renders the region-mover args for the default region-server role group of a cluster whose
     /// `regionServers.config` is built from `config_lines`. Each entry is one YAML line nested
@@ -183,5 +205,15 @@ mod tests {
             ]),
             "--maxthreads 1 --timeout 3540 --foo 'a b'"
         );
+    }
+
+    #[test]
+    fn pre_stop_script_unloads_the_regions_of_the_region_server() {
+        let script =
+            region_mover_pre_stop_script(HBASE_REGIONSERVER_PORT, "--maxthreads 1 --foo 'a b'");
+
+        assert!(script.contains(
+            "RegionMover --regionserverhost \"${HBASE_SERVICE_HOST}:16020\" --operation unload --maxthreads 1 --foo 'a b' >> /proc/1/fd/1 2>&1"
+        ));
     }
 }

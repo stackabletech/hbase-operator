@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The startup script of the HBase container is now built by the operator instead of using
+  `hbase-entrypoint.sh` from the image ([#XXX]).
+- The region mover now runs in a `preStop` hook of the region servers instead of the SIGTERM
+  handler of the startup script. A failing region mover is reported as a `FailedPreStopHook`
+  event. The `REGION_MOVER_OPTS` and `RUN_REGION_MOVER` environment variables are no longer set
+  ([#XXX]).
+
 ### Fixed
 
 - An `HbaseCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
@@ -9,8 +18,14 @@
   at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
   stopped the reconciliation of every HBase cluster until the object was deleted. The object
   is now rejected with a reconciliation error ([#840]).
+- The HBase container now exits with the exit status of HBase instead of always `0` ([#XXX]).
+- The Vector agent now also shuts down when the startup script of the HBase container fails
+  ([#XXX]).
+- `regionMover.additionalMoverOptions` containing spaces or other shell special characters are
+  now passed correctly to the region mover ([#XXX]).
 
 [#840]: https://github.com/stackabletech/hbase-operator/pull/840
+[#XXX]: https://github.com/stackabletech/hbase-operator/pull/XXX
 
 ## [26.11.0] - 2026-11-20
 

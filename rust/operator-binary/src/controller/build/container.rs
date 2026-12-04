@@ -8,15 +8,14 @@
 use std::str::FromStr;
 
 use const_format::concatcp;
-use indoc::formatdoc;
 use snafu::{ResultExt, Snafu};
 use stackable_operator::{
     builder::pod::volume::VolumeBuilder,
     constant,
     k8s_openapi::{
         api::core::v1::{
-            ConfigMapVolumeSource, Container, ContainerPort, PersistentVolumeClaim, Probe,
-            TCPSocketAction, Volume,
+            ConfigMapVolumeSource, Container, ContainerPort, ExecAction, LifecycleHandler,
+            PersistentVolumeClaim, Probe, TCPSocketAction, Volume,
         },
         apimachinery::pkg::util::intstr::IntOrString,
     },
@@ -32,11 +31,16 @@ use stackable_operator::{
 
 use crate::{
     controller::build::{
+        command::{
+            HBASE_CONFIG_TMP_DIR, HBASE_LOG_CONFIG_TMP_DIR, HDFS_DISCOVERY_TMP_DIR,
+            hbase_container_args,
+        },
         kerberos::{self, mount_kerberos_volumes},
         properties::product_logging::MAX_HBASE_LOG_FILES_SIZE,
+        region_mover::region_mover_pre_stop_script,
         role_group::{ListenerPlacement, RoleGroupInputs},
     },
-    crd::{CONFIG_DIR_NAME, HbaseRole, LISTENER_VOLUME_DIR, LISTENER_VOLUME_NAME},
+    crd::{CONFIG_DIR_NAME, LISTENER_VOLUME_DIR, LISTENER_VOLUME_NAME},
 };
 
 constant!(pub(crate) HBASE_CONTAINER_NAME: ContainerName = "hbase");
@@ -54,18 +58,10 @@ constant!(pub(crate) LOG_VOLUME_NAME: VolumeName = "log");
 // `EnvVarName::from_str_unsafe` at the use site) and validated by `test_constants`.
 constant!(HBASE_CONF_DIR_ENV: EnvVarName = "HBASE_CONF_DIR");
 constant!(HADOOP_CONF_DIR_ENV: EnvVarName = "HADOOP_CONF_DIR");
-constant!(pub(crate) REGION_MOVER_OPTS_ENV: EnvVarName = "REGION_MOVER_OPTS");
-constant!(pub(crate) RUN_REGION_MOVER_ENV: EnvVarName = "RUN_REGION_MOVER");
 constant!(STACKABLE_LOG_DIR_ENV: EnvVarName = "STACKABLE_LOG_DIR");
 constant!(FILE_LOG_DIRECTORY_ENV: EnvVarName = "FILE_LOG_DIRECTORY");
 constant!(FILE_LOG_MAX_FILES_ENV: EnvVarName = "FILE_LOG_MAX_FILES");
 constant!(FILE_LOG_ROTATION_PERIOD_ENV: EnvVarName = "FILE_LOG_ROTATION_PERIOD");
-
-// These constants are hard coded in hbase-entrypoint.sh
-// You need to change them there too.
-const HDFS_DISCOVERY_TMP_DIR: &str = "/stackable/tmp/hdfs";
-const HBASE_CONFIG_TMP_DIR: &str = "/stackable/tmp/hbase";
-const HBASE_LOG_CONFIG_TMP_DIR: &str = "/stackable/tmp/log_config";
 
 #[derive(Snafu, Debug)]
 pub enum Error {
@@ -144,9 +140,6 @@ pub(crate) fn containers_and_volumes(inputs: &RoleGroupInputs) -> Result<Contain
         .with_value(&HBASE_CONF_DIR_ENV, CONFIG_DIR_NAME)
         // required by phoenix (for cases where Kerberos is enabled): see https://issues.apache.org/jira/browse/PHOENIX-2369
         .with_value(&HADOOP_CONF_DIR_ENV, CONFIG_DIR_NAME)
-        // These env vars are set for all roles to avoid bash's "unbound variable" errors.
-        .with_value(&REGION_MOVER_OPTS_ENV, inputs.region_mover_opts.clone())
-        .with_value(&RUN_REGION_MOVER_ENV, inputs.run_region_mover.to_string())
         .with_value(&STACKABLE_LOG_DIR_ENV, STACKABLE_LOG_DIR)
         // Let the `containerdebug` process write its tracing information to a file. These are the
         // generic `stackable-telemetry` variables and apply to the whole HBase container, so any
@@ -166,20 +159,12 @@ pub(crate) fn containers_and_volumes(inputs: &RoleGroupInputs) -> Result<Contain
         // in a fixed (sorted-by-name) order
         .merge(inputs.env_overrides.clone());
 
-    let role_name = hbase_role.cli_role_name();
     let mut hbase_container = new_container_builder(&HBASE_CONTAINER_NAME);
 
     hbase_container
         .image_from_product_image(resolved_product_image)
         .command(command())
-        .args(vec![formatdoc! {"
-            {entrypoint} {role} {port} {port_name} {ui_port_name}",
-            entrypoint = "/stackable/hbase/bin/hbase-entrypoint.sh".to_string(),
-            role = role_name,
-            port = hbase_role.data_port(),
-            port_name = hbase_role.data_port_name(https_enabled),
-            ui_port_name = HbaseRole::ui_port_name(https_enabled),
-        }])
+        .args(vec![hbase_container_args(inputs)])
         .add_env_vars(merged_env)
         .add_volume_mount(&*HBASE_CONFIG_VOLUME_NAME, HBASE_CONFIG_TMP_DIR)
         .expect("The mount paths are statically defined and there should be no duplicates.")
@@ -196,6 +181,25 @@ pub(crate) fn containers_and_volumes(inputs: &RoleGroupInputs) -> Result<Contain
         .startup_probe(startup_probe)
         .liveness_probe(liveness_probe)
         .readiness_probe(readiness_probe);
+
+    // Only region servers run the region mover.
+    if inputs.run_region_mover {
+        hbase_container.lifecycle_pre_stop(LifecycleHandler {
+            exec: Some(ExecAction {
+                command: Some(
+                    [
+                        command(),
+                        vec![region_mover_pre_stop_script(
+                            hbase_role.data_port(),
+                            &inputs.region_mover_opts,
+                        )],
+                    ]
+                    .concat(),
+                ),
+            }),
+            ..LifecycleHandler::default()
+        });
+    }
 
     // The HBase container's log config ConfigMap: either the operator-generated one (the
     // rolegroup ConfigMap, which carries the automatic `log4j2.properties`) or a user-provided
@@ -287,7 +291,7 @@ pub(crate) fn containers_and_volumes(inputs: &RoleGroupInputs) -> Result<Contain
     })
 }
 
-/// Returns the container command.
+/// Returns the command of the container and of its preStop hook, which both run a bash script.
 fn command() -> Vec<String> {
     vec![
         "/bin/bash".to_string(),
@@ -313,8 +317,6 @@ mod tests {
         let _ = *LOG_VOLUME_NAME;
         let _ = *HBASE_CONF_DIR_ENV;
         let _ = *HADOOP_CONF_DIR_ENV;
-        let _ = *REGION_MOVER_OPTS_ENV;
-        let _ = *RUN_REGION_MOVER_ENV;
         let _ = *STACKABLE_LOG_DIR_ENV;
         let _ = *FILE_LOG_DIRECTORY_ENV;
         let _ = *FILE_LOG_MAX_FILES_ENV;

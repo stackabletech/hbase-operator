@@ -90,8 +90,8 @@ pub(crate) struct RoleGroupInputs<'a> {
     pub(crate) hbase_rootdir: String,
     pub(crate) logging: ValidatedLogging,
     pub(crate) listener: ListenerPlacement,
-    /// Set on every role because the entrypoint runs under `set -u`; only RegionServers run the
-    /// mover, so only they have a non-empty value.
+    /// The arguments of the region mover, which runs in the preStop hook if `run_region_mover`
+    /// is set. Only RegionServers run the mover, so only they have a non-empty value.
     pub(crate) region_mover_opts: String,
     pub(crate) run_region_mover: bool,
     pub(crate) replicas: Option<u16>,

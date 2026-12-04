@@ -250,9 +250,7 @@ spec:
               topologyKey: kubernetes.io/hostname
             weight: 70
       containers:
-      - args:
-        - /stackable/hbase/bin/hbase-entrypoint.sh master 16000 master ui-http
-        command:
+      - command:
         - /bin/bash
         - -x
         - -euo
@@ -269,9 +267,6 @@ spec:
           value: /stackable/conf
         - name: HBASE_CONF_DIR
           value: /stackable/conf
-        - name: REGION_MOVER_OPTS
-        - name: RUN_REGION_MOVER
-          value: "false"
         - name: STACKABLE_LOG_DIR
           value: /stackable/log
         imagePullPolicy: IfNotPresent
@@ -488,10 +483,7 @@ spec:
               topologyKey: kubernetes.io/hostname
             weight: 70
       containers:
-      - args:
-        - /stackable/hbase/bin/hbase-entrypoint.sh regionserver 16020 regionserver
-          ui-http
-        command:
+      - command:
         - /bin/bash
         - -x
         - -euo
@@ -508,9 +500,6 @@ spec:
           value: /stackable/conf
         - name: HBASE_CONF_DIR
           value: /stackable/conf
-        - name: REGION_MOVER_OPTS
-        - name: RUN_REGION_MOVER
-          value: "false"
         - name: STACKABLE_LOG_DIR
           value: /stackable/log
         imagePullPolicy: IfNotPresent
@@ -724,9 +713,7 @@ spec:
               topologyKey: kubernetes.io/hostname
             weight: 70
       containers:
-      - args:
-        - /stackable/hbase/bin/hbase-entrypoint.sh rest 8080 rest-http ui-http
-        command:
+      - command:
         - /bin/bash
         - -x
         - -euo
@@ -743,9 +730,6 @@ spec:
           value: /stackable/conf
         - name: HBASE_CONF_DIR
           value: /stackable/conf
-        - name: REGION_MOVER_OPTS
-        - name: RUN_REGION_MOVER
-          value: "false"
         - name: STACKABLE_LOG_DIR
           value: /stackable/log
         imagePullPolicy: IfNotPresent
