@@ -68,8 +68,11 @@ pub(crate) fn inputs<'a>(
         hbase_rootdir: hbase_rootdir.clone(),
         logging: logging.clone(),
         listener,
-        region_mover_opts: region_mover::region_mover_args(&rg_config.config),
-        run_region_mover: region_mover.run_before_shutdown,
+        pre_stop_script: region_mover::pre_stop_script(
+            region_mover,
+            *graceful_shutdown_timeout,
+            &ROLE.data_port_name(cluster.has_https_enabled()),
+        ),
         replicas: rg_config.replicas,
         config_overrides: rg_config.config_overrides.clone(),
         env_overrides: rg_config.env_overrides.clone(),

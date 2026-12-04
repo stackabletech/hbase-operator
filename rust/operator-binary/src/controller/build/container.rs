@@ -37,7 +37,6 @@ use crate::{
         },
         kerberos::{self, mount_kerberos_volumes},
         properties::product_logging::MAX_HBASE_LOG_FILES_SIZE,
-        region_mover::region_mover_pre_stop_script,
         role_group::{ListenerPlacement, RoleGroupInputs},
     },
     crd::{CONFIG_DIR_NAME, LISTENER_VOLUME_DIR, LISTENER_VOLUME_NAME},
@@ -182,20 +181,10 @@ pub(crate) fn containers_and_volumes(inputs: &RoleGroupInputs) -> Result<Contain
         .liveness_probe(liveness_probe)
         .readiness_probe(readiness_probe);
 
-    // Only region servers run the region mover.
-    if inputs.run_region_mover {
+    if let Some(pre_stop_script) = &inputs.pre_stop_script {
         hbase_container.lifecycle_pre_stop(LifecycleHandler {
             exec: Some(ExecAction {
-                command: Some(
-                    [
-                        command(),
-                        vec![region_mover_pre_stop_script(
-                            &hbase_role.data_port_name(https_enabled),
-                            &inputs.region_mover_opts,
-                        )],
-                    ]
-                    .concat(),
-                ),
+                command: Some([command(), vec![pre_stop_script.clone()]].concat()),
             }),
             ..LifecycleHandler::default()
         });

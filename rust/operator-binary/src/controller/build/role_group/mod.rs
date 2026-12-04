@@ -90,10 +90,9 @@ pub(crate) struct RoleGroupInputs<'a> {
     pub(crate) hbase_rootdir: String,
     pub(crate) logging: ValidatedLogging,
     pub(crate) listener: ListenerPlacement,
-    /// The arguments of the region mover, which runs in the preStop hook if `run_region_mover`
-    /// is set. Only RegionServers run the mover, so only they have a non-empty value.
-    pub(crate) region_mover_opts: String,
-    pub(crate) run_region_mover: bool,
+    /// The script of the HBase container's preStop hook. Only region servers with the region
+    /// mover enabled have one.
+    pub(crate) pre_stop_script: Option<String>,
     pub(crate) replicas: Option<u16>,
     pub(crate) config_overrides: ValidatedHbaseConfigOverrides,
     pub(crate) env_overrides: EnvVarSet,
