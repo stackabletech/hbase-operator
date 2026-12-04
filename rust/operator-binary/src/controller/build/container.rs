@@ -190,7 +190,7 @@ pub(crate) fn containers_and_volumes(inputs: &RoleGroupInputs) -> Result<Contain
                     [
                         command(),
                         vec![region_mover_pre_stop_script(
-                            hbase_role.data_port(),
+                            &hbase_role.data_port_name(https_enabled),
                             &inputs.region_mover_opts,
                         )],
                     ]

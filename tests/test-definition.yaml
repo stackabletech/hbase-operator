@@ -139,6 +139,7 @@ tests:
       - hbase
       - hdfs-latest
       - zookeeper-latest
+      - listener-class
       - openshift
   - name: external-access
     dimensions:

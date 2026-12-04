@@ -4,7 +4,7 @@
 
 use indoc::formatdoc;
 use shell_escape::escape;
-use stackable_operator::{shared::time::Duration, v2::types::common::Port};
+use stackable_operator::shared::time::Duration;
 
 use crate::{controller::ValidatedRegionServerConfig, crd::LISTENER_VOLUME_DIR};
 
@@ -60,11 +60,12 @@ pub fn region_mover_args(config: &ValidatedRegionServerConfig) -> String {
 ///
 /// The output of a preStop hook is not part of the container log, so it is written to the stdout
 /// of the container's main process instead.
-pub fn region_mover_pre_stop_script(data_port: Port, region_mover_args: &str) -> String {
+pub fn region_mover_pre_stop_script(data_port_name: &str, region_mover_args: &str) -> String {
     formatdoc! {"
         HBASE_SERVICE_HOST=$(cat {LISTENER_VOLUME_DIR}/default-address/address)
+        HBASE_SERVICE_PORT=$(cat {LISTENER_VOLUME_DIR}/default-address/ports/{data_port_name})
         echo 'Start unloading the regions' >> /proc/1/fd/1 2>&1
-        /stackable/hbase/bin/hbase org.apache.hadoop.hbase.util.RegionMover --regionserverhost \"${{HBASE_SERVICE_HOST}}:{data_port}\" --operation unload {region_mover_args} >> /proc/1/fd/1 2>&1
+        /stackable/hbase/bin/hbase org.apache.hadoop.hbase.util.RegionMover --regionserverhost \"${{HBASE_SERVICE_HOST}}:${{HBASE_SERVICE_PORT}}\" --operation unload {region_mover_args} >> /proc/1/fd/1 2>&1
         echo 'Done unloading the regions' >> /proc/1/fd/1 2>&1"
     }
 }
@@ -75,7 +76,6 @@ mod tests {
 
     use crate::{
         controller::build::region_mover::{region_mover_args, region_mover_pre_stop_script},
-        crd::HBASE_REGIONSERVER_PORT,
         test_utils,
     };
 
@@ -209,11 +209,10 @@ mod tests {
 
     #[test]
     fn pre_stop_script_unloads_the_regions_of_the_region_server() {
-        let script =
-            region_mover_pre_stop_script(HBASE_REGIONSERVER_PORT, "--maxthreads 1 --foo 'a b'");
+        let script = region_mover_pre_stop_script("regionserver", "--maxthreads 1 --foo 'a b'");
 
         assert!(script.contains(
-            "RegionMover --regionserverhost \"${HBASE_SERVICE_HOST}:16020\" --operation unload --maxthreads 1 --foo 'a b' >> /proc/1/fd/1 2>&1"
+            "RegionMover --regionserverhost \"${HBASE_SERVICE_HOST}:${HBASE_SERVICE_PORT}\" --operation unload --maxthreads 1 --foo 'a b' >> /proc/1/fd/1 2>&1"
         ));
     }
 }

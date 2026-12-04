@@ -14,5 +14,9 @@ commands:
   - script: kubectl exec --namespace=$NAMESPACE test-hbase-master-default-0 -- /tmp/create_regions.sh
   - script: kubectl delete --namespace=$NAMESPACE pod/test-hbase-regionserver-default-0
   - script: sleep 10
-  - script: kubectl exec --namespace=$NAMESPACE test-hbase-master-default-0 -- /tmp/count_regions.sh
+  - script: |
+      LISTENER_DIR=/stackable/listener/default-address
+      SERVER_1_ADDRESS=$(kubectl exec --namespace=$NAMESPACE test-hbase-regionserver-default-1 -c hbase -- cat $LISTENER_DIR/address)
+      SERVER_1_PORT=$(kubectl exec --namespace=$NAMESPACE test-hbase-regionserver-default-1 -c hbase -- cat $LISTENER_DIR/ports/regionserver)
+      kubectl exec --namespace=$NAMESPACE test-hbase-master-default-0 -- /tmp/count_regions.sh "${SERVER_1_ADDRESS},${SERVER_1_PORT},"
 timeout: 240

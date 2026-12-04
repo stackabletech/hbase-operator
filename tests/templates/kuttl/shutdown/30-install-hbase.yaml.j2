@@ -43,6 +43,7 @@ spec:
       gracefulShutdownTimeout: 2m # one minute for the region mover
       logging:
         enableVectorAgent: {{ lookup('env', 'VECTOR_AGGREGATOR') | length > 0 }}
+      listenerClass: {{ test_scenario['values']['listener-class'] }}
       regionMover:
         runBeforeShutdown: true
         ack: true

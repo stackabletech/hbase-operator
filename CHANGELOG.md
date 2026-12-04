@@ -23,6 +23,10 @@
   ([#XXX]).
 - `regionMover.additionalMoverOptions` containing spaces or other shell special characters are
   now passed correctly to the region mover ([#XXX]).
+- The region mover now also works for region servers whose listener exposes a different port
+  than the container port, e.g. with the `external-unstable` ListenerClass. It passed the
+  container port `16020` instead of the listener port, so it failed and the regions were not
+  moved before the shutdown ([#XXX]).
 
 [#840]: https://github.com/stackabletech/hbase-operator/pull/840
 [#XXX]: https://github.com/stackabletech/hbase-operator/pull/XXX
