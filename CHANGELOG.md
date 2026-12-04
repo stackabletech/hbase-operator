@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Bump `stackable-operator` to 0.123.0 ([#840]).
+
+### Fixed
+
+- Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
+  the operator into an endless reconciliation loop ([#840]).
+- An `HbaseCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
+  crashes the operator. Resolving the product image panicked when it truncated the version label
+  at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
+  stopped the reconciliation of every HBase cluster until the object was deleted. The object
+  is now rejected with a reconciliation error ([#840]).
+
+[#840]: https://github.com/stackabletech/hbase-operator/pull/840
+
 ## [26.11.0] - 2026-11-20
 
 ## [26.11.0-rc1] - 2026-11-19
