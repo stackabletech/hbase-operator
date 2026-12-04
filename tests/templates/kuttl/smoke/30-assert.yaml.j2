@@ -259,6 +259,10 @@ spec:
         - pipefail
         - -c
         env:
+        - name: CONTAINERDEBUG_ENABLED
+          value: "true"
+        - name: CONTAINERDEBUG_INTERVAL
+          value: 30m
         - name: FILE_LOG_DIRECTORY
           value: /stackable/log/containerdebug
         - name: FILE_LOG_MAX_FILES
@@ -498,6 +502,10 @@ spec:
         - pipefail
         - -c
         env:
+        - name: CONTAINERDEBUG_ENABLED
+          value: "true"
+        - name: CONTAINERDEBUG_INTERVAL
+          value: 30m
         - name: FILE_LOG_DIRECTORY
           value: /stackable/log/containerdebug
         - name: FILE_LOG_MAX_FILES
@@ -733,6 +741,10 @@ spec:
         - pipefail
         - -c
         env:
+        - name: CONTAINERDEBUG_ENABLED
+          value: "true"
+        - name: CONTAINERDEBUG_INTERVAL
+          value: 30m
         - name: FILE_LOG_DIRECTORY
           value: /stackable/log/containerdebug
         - name: FILE_LOG_MAX_FILES
