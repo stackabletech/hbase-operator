@@ -554,6 +554,7 @@ fn validate_config_overrides(
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
+    use rstest::rstest;
     use stackable_operator::product_logging::spec::{
         AutomaticContainerLogConfig, ConfigMapLogConfig, ContainerLogConfig,
         ContainerLogConfigChoice, CustomContainerLogConfig,
@@ -817,9 +818,12 @@ spec:
 
     /// An invalid `containerdebug` config fails the validation, naming the role and the role
     /// group.
-    #[test]
-    fn zero_containerdebug_interval_fails_validation() {
-        let hbase = test_utils::hbase_from_yaml(indoc! {r#"
+    #[rstest]
+    #[case("masters", "master")]
+    #[case("regionServers", "regionserver")]
+    #[case("restServers", "restserver")]
+    fn zero_containerdebug_interval_fails_validation(#[case] role_key: &str, #[case] role: &str) {
+        let yaml = indoc! {r#"
             ---
             apiVersion: hbase.stackable.tech/v1alpha1
             kind: HbaseCluster
@@ -838,13 +842,25 @@ spec:
                   default:
                     replicas: 1
               regionServers:
-                config:
-                  containerdebug:
-                    interval: 0s
                 roleGroups:
                   default:
                     replicas: 1
-        "#});
+              restServers:
+                roleGroups:
+                  default:
+                    replicas: 1
+        "#};
+        let with_zero_interval = yaml.replace(
+            &format!("  {role_key}:\n    roleGroups:"),
+            &format!(
+                "  {role_key}:\n    config:\n      containerdebug:\n        interval: 0s\n    roleGroups:"
+            ),
+        );
+        assert_ne!(
+            with_zero_interval, yaml,
+            "the {role_key} are in the fixture"
+        );
+        let hbase = test_utils::hbase_from_yaml(&with_zero_interval);
 
         let error = validate_cluster(
             &hbase,
@@ -862,8 +878,8 @@ spec:
         assert_eq!(
             chain,
             [
-                "invalid containerdebug configuration for regionserver role group default",
-                "the containerdebug interval must not be zero",
+                format!("invalid containerdebug configuration for {role} role group default"),
+                "the containerdebug interval must not be zero".to_owned(),
             ]
         );
     }
