@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Add the `config.containerdebug` field to roles and role groups ([#839]).
+
 ### Changed
 
 - Bump `stackable-operator` to 0.124.0 ([#840]).
@@ -18,6 +22,7 @@
   stopped the reconciliation of every HBase cluster until the object was deleted. The object
   is now rejected with a reconciliation error ([#840]).
 
+[#839]: https://github.com/stackabletech/hbase-operator/pull/839
 [#840]: https://github.com/stackabletech/hbase-operator/pull/840
 
 ## [26.11.0] - 2026-11-20
