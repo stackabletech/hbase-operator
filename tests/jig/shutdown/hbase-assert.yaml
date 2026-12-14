@@ -1,0 +1,56 @@
+{#- The grace periods are each role's gracefulShutdownTimeout. The region servers' two minutes are
+    what the region mover runs inside. -#}
+{%- for r in [["master", 60], ["regionserver", 120], ["restserver", 60]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ r[0] }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      terminationGracePeriodSeconds: {{ r[1] }}
+{%- if r[0] == "regionserver" %}
+      containers:
+        - name: hbase
+          env:
+            - name: RUN_REGION_MOVER
+              value: "true"
+            # The gracefulShutdownTimeout less the minute the region server needs to stop.
+            - name: REGION_MOVER_OPTS
+              value: --maxthreads 1 --timeout 60
+{%- endif %}
+status:
+  readyReplicas: 2
+  replicas: 2
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-hbase-{{ r[0] }}
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  expectedPods: 2
+  currentHealthy: 2
+  disruptionsAllowed: 1
+{%- endfor %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-master-default
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  hbase-site.xml:
+    $jig/xml:
+      configuration:
+        property[name=zookeeper.session.timeout]:
+          value: "600000"
+        property[name=hbase.master.scp.retain.assignment]:
+          value: "true"
+        property[name=hbase.master.scp.retain.assignment.force]:
+          value: "true"

@@ -1,0 +1,52 @@
+{#- Phoenix ships only in the HBase 2.x images, so only those get its settings. #}
+{%- set with_phoenix = dimensions.hbase_version.version | split(pat=".") | first == "2" %}
+---
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+{%- for role in [
+    {"field": "masters", "env": "MASTER"},
+    {"field": "regionServers", "env": "REGIONSERVER"},
+    {"field": "restServers", "env": "RESTSERVER"},
+] %}
+  {{ role.field }}:
+    # TEST_VAR is set on the role and on the rolegroup, and the rolegroup's value has to win.
+    envOverrides:
+      TEST_VAR_FROM_ROLE: {{ role.env }}
+      TEST_VAR: {{ role.env }}
+    config:
+      # The pods' terminationGracePeriodSeconds. The default of 20m is also how long the namespace
+      # controller waits between deletion retries, which outlasts a test's teardown.
+      gracefulShutdownTimeout: 1m
+      listenerClass: {{ dimensions.listener_class }}
+      logging:
+        enableVectorAgent: false
+{%- if role.field == "restServers" %}
+      resources:
+        memory:
+          limit: 1Gi
+{%- endif %}
+    roleGroups:
+      default:
+        replicas: 2
+        envOverrides:
+          TEST_VAR_FROM_ROLEGROUP: {{ role.env }}_RG
+          TEST_VAR: {{ role.env }}_RG
+{%- if with_phoenix %}
+        configOverrides:
+          hbase-site.xml:
+            phoenix.log.saltBuckets: "2"
+            hbase.regionserver.wal.codec: org.apache.hadoop.hbase.regionserver.wal.IndexedWALEditCodec
+{%- endif %}
+{%- endfor %}

@@ -1,0 +1,69 @@
+# **Needs an hbase-operator from 26.11 on** for HBase 2.6.7 and 3.0.0, which have no 26.7.0 images.
+# ZooKeeper 3.9.6 has none either: with the 26.7.0 zookeeper-operator, run
+# `--set zookeeper_version=3.9.5`.
+#
+# The claim: each role's `/prof` endpoint profiles its own JVM with async-profiler and serves what
+# it sampled.
+#
+# How the claim is made:
+# - The output is waited for and read. HBase's ProfileOutputServlet answers 200, with a Refresh
+#   header, for as long as the file has under 100 bytes, a file never written included, so a 200
+#   alone passes when async-profiler fails. The Refresh header has to go away within 30 seconds and
+#   some sampled stack has to run through the role's own package.
+# - The profile has to start with 202, which the servlet answers once it has launched the profiler.
+# - The event is `wall` and the output `collapsed`. Only 2.6.6's ProfileServlet knows `itimer`.
+#   2.6.7 and 3.0.0 profile their default, `cpu`, instead, which on an idle JVM samples nothing in a
+#   second. The flame graph's HTML differs between the async-profiler versions the images bundle,
+#   and the collapsed stacks do not.
+#
+# Configuration choices, each with its reason:
+# - No `dfsReplication: 1`: the shared ../hdfs.yaml has one datanode, so a block has one replica
+#   either way.
+# - `hdfsConfigMapName` names `test-hdfs`, the HdfsCluster's discovery ConfigMap, not an object
+#   internal to the hdfs-operator.
+# - The suite's ../test-runner.yaml runs the client. Nothing in the case needs a Role.
+#
+# What tells each dimension's values apart:
+# - hbase_version: nothing reads the version back. Each runs its own ProfileServlet and
+#   async-profiler.
+dimensions:
+  - hbase_version
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: check-profiling
+    needs: [install-hbase, test-runner]
+    timeout: 5m
+    steps:
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [master, "16010"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [regionserver, "16030"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [restserver, "8085"]}

@@ -1,0 +1,126 @@
+# **Needs an hbase-operator from 26.11 on** for HBase 3.0.0, the only version with the OPA
+# authorizer, and an opa-operator from 26.11 on for OPA 1.20.2. ZooKeeper 3.9.6 has no 26.7.0
+# image: with the 26.7.0 zookeeper-operator, run `--set zookeeper_version=3.9.5`.
+#
+# The claim: HBase with Kerberos authentication asks OPA about every request, and does what the
+# policy in opa-cluster.yaml says for four users. admin may do anything, developer and public only
+# inside their own namespace, and readonlyuser may read every namespace and write nothing. The REST
+# server refuses a request without Kerberos credentials.
+#
+# How the claims are made:
+# - An allowed claim passes only when every command in it succeeded. The HBase shell prints `Took `
+#   after a failed command as well, so counting those lines passes with every command refused.
+#   The row's existence is asked through the Java client, because the shell's `exists` is the
+#   table-exists command, and `alter_namespace` sets a property, so preExists and
+#   preModifyNamespace are asked.
+# - The allowed claims read back what they did: the deleted row is gone, the appended value, the
+#   counter and the row's existence are there.
+# - After the refusals, admin reads that the refused writes left nothing behind.
+# - developer may not create a table in `public`. A refused `create` is used because a refused scan
+#   crashes the shell.
+# - The masters' hbase-site.xml has to point at this OPA and not be in dry-run mode, in which the
+#   authorizer only logs its decisions.
+# - The REST server's 401 has to offer Negotiate, so a server refusing for another reason fails.
+# - Each claim is its own step in one client pod, so a failure names the claim.
+#
+# What tells each dimension's values apart: there is one HBase version, 3.0.0, and HDFS and
+# ZooKeeper are the newest only.
+dimensions:
+  - hbase_version: last
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: krb5-kdc.yaml
+      - manifests: kerberos-secretclass.yaml
+
+  - id: install-opa
+    timeout: 5m
+    steps:
+      - manifests: opa-cluster.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-kdc, install-opa, install-zookeeper]
+    timeout: 15m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: client
+    needs: [install-hbase]
+    timeout: 5m
+    vars:
+      hbase_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-hbase-master-default
+        field: spec.template.spec.containers[name=hbase].image
+    steps:
+      - manifests: client.yaml
+
+  # In this order, since each claim builds on the tables the ones before created. Every step
+  # is a `run:`: a policy decision does not change on retry, and the claims are not idempotent. Each
+  # refusal's control is the same claim by a user the policy allows it, `public` in its own
+  # namespace and `developer` in `developers`.
+  - id: check-access
+    needs: [client]
+    timeout: 15m
+    steps:
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, create-namespaces]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, own-table]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [public, own-table]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [readonlyuser, read-all]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, get-delete-append]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, exists-incr-describe]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, list-own]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, table-ddl-snapshots]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, namespace-and-cluster-admin]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [readonlyuser, get-exists]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, put-public]}
+        rejected: OPA denied the request
+        control: {args: [public, put-public]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [readonlyuser, put]}
+        rejected: OPA denied the request
+        control: {args: [developer, put]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, describe-public]}
+        rejected: OPA denied the request
+        control: {args: [public, describe-public]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, create-public]}
+        rejected: OPA denied the request
+        control: {args: [public, create-public]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, refused-writes-absent]}
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  # A request without credentials has to be refused with an offer of Negotiate, so a server failing
+  # for another reason does not pass. The host is fully qualified: Jetty 12 (HBase 3.x) answers 400 to
+  # a host the server certificate does not name, and it names only fully qualified ones. From
+  # test-runner, since the curl in the HBase image is too old to report headers to jig.
+  - id: check-rest-unauthenticated
+    needs: [client, test-runner]
+    timeout: 2m
+    steps:
+      - check:
+          http: https://test-hbase-restserver-default-headless.{{ namespace }}.svc.cluster.local:8080/
+          pod: test-runner-0
+          insecure: true
+          response:
+            status: 401
+            headers: {www-authenticate: {$jig/regex: '(?i)negotiate.*'}}

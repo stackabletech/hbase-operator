@@ -1,0 +1,108 @@
+# Three region server rolegroups, one per way of arriving at a resource setting.
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+  masters:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+  regionServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      resources:
+        cpu:
+          min: 500m
+          max: "1"
+        memory:
+          limit: 1Gi
+    roleGroups:
+      # Inherits the role's resources untouched.
+      resources-from-role:
+        replicas: 1
+      # Overrides cpu and memory, so the role's 500m/1/1Gi must not survive here.
+      resources-from-role-group:
+        replicas: 1
+        config:
+          resources:
+            cpu:
+              min: 600m
+              max: "2"
+            memory:
+              limit: 2Gi
+      # Overrides only cpu, through the Kubernetes-level escape hatch rather than the operator's
+      # `resources`. Memory, and with it the heap, therefore has to stay at the role's 1Gi.
+      resources-from-pod-overrides:
+        replicas: 1
+        podOverrides:
+          spec:
+            containers:
+              - name: hbase
+                resources:
+                  requests:
+                    cpu: 700m
+                  limits:
+                    cpu: 2100m
+  restServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+{% for row in consts.statefulsets %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ row.name }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers:
+        - name: hbase
+          # `$jig/exact`: the claim is what the operator computed, so a request or limit it adds is
+          # a change worth seeing here.
+          resources:
+            requests:
+              $jig/exact: true
+              cpu: {{ row.cpu_min }}
+              memory: {{ row.memory }}
+            limits:
+              $jig/exact: true
+              cpu: "{{ row.cpu_max }}"
+              memory: {{ row.memory }}
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# The heap the operator derives from the memory limit.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-{{ row.name }}
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  hbase-env.sh:
+    $jig/lines: ['export HBASE_HEAPSIZE="{{ row.heap }}m"']
+{% endfor %}

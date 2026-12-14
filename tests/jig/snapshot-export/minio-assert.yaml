@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# The provisioning Job creates the bucket and the access key the export uses. The Deployment is
+# ready before it has run.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-provisioning
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  succeeded: 1

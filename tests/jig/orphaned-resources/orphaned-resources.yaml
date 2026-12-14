@@ -1,0 +1,93 @@
+# The claim: removing a role, or replacing a rolegroup, removes everything the operator created for
+# it and leaves the rest alone.
+#
+# With the 26.7.0 operators, run `--set hbase_version=2.6.6,zookeeper_version=3.9.5`: only HBase
+# 2.6.6 has a 26.7.0 image, and ZooKeeper 3.9.6 has none.
+#
+# Also checked: after each change the active master has to list exactly the region servers that
+# should be left, so a replaced rolegroup has to have joined HBase and the removed one to have left
+# it.
+dimensions:
+  # Newest only: it tests role and rolegroup lifecycle in the operator, and no assertion here could
+  # tell one version from another.
+  - hbase_version: last
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: remove-restserver
+    needs: [install-hbase, test-runner]
+    timeout: 10m
+    steps:
+      # A merge patch, so `null` deletes the role and nothing else in the CR changes.
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            restServers: null
+      - manifests: restserver-gone.yaml
+      # The active master's live region servers have to be exactly this one, registered under its
+      # pod's Listener Service as `<host>,<port>,<start code>`, entries joined by `;`. One that was
+      # shut down stays in the master's dead list, so that list says nothing here.
+      - check:
+          http: &master-server http://test-hbase-master-default-0.test-hbase-master-default-headless.{{ namespace }}.svc.cluster.local:16010/jmx?qry=Hadoop:service=HBase,name=Master,sub=Server
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/json:
+                beans:
+                  - tag.isActiveMaster: "true"
+                    tag.liveRegionServers: {$jig/regex: 'test-hbase-regionserver-default-0-listener\.[^,;]*,[0-9]+,[0-9]+;?'}
+
+  - id: replace-regionserver-rolegroup
+    needs: [remove-restserver]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            regionServers:
+              roleGroups:
+                default: null
+                newrolegroup:
+                  replicas: 1
+      - manifests: default-replaced.yaml
+      - check:
+          http: *master-server
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/json:
+                beans:
+                  - tag.isActiveMaster: "true"
+                    tag.liveRegionServers: {$jig/regex: 'test-hbase-regionserver-newrolegroup-0-listener\.[^,;]*,[0-9]+,[0-9]+;?'}

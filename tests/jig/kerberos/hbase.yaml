@@ -1,0 +1,82 @@
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: hbase-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: hbase-znode
+    authentication:
+      tlsSecretClass: tls
+      kerberos:
+        secretClass: kerberos-{{ namespace }}
+  masters:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      listenerClass: {{ dimensions.listener_class }}
+      resources:
+        memory:
+          limit: 1536Mi
+    roleGroups:
+      default:
+        replicas: 2
+  regionServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      listenerClass: {{ dimensions.listener_class }}
+    roleGroups:
+      default:
+        replicas: 2
+  restServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      listenerClass: {{ dimensions.listener_class }}
+    roleGroups:
+      default:
+        replicas: 1
+    # The REST server's SPNEGO principal and keytab name its headless Service, which is
+    # where the client finds it. The operator's own is the cluster's Service name.
+    configOverrides:
+      hbase-site.xml:
+        hbase.rest.authentication.kerberos.principal: HTTP/test-hbase-restserver-default-headless.{{ namespace }}.svc.cluster.local@${env:KERBEROS_REALM}
+    podOverrides:
+      spec:
+        volumes:
+          - name: kerberos
+            ephemeral:
+              volumeClaimTemplate:
+                metadata:
+                  annotations:
+                    secrets.stackable.tech/scope: service=test-hbase,service=test-hbase-restserver-default-headless
+{%- for statefulset in [["master", 2], ["regionserver", 2], ["restserver", 1]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ statefulset[0] }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: {{ statefulset[1] }}
+  replicas: {{ statefulset[1] }}
+{%- endfor %}

@@ -1,0 +1,77 @@
+# Convention: snake_case for all keys, so Tera dot notation works (`dimensions.hbase_version`).
+
+consts:
+  testing_tools_image: oci.stackable.tech/sdp/testing-tools:0.3.0-stackable0.0.0-dev
+  # Fixtures of `opa`. A released KDC tag rather than the moving `-stackable0.0.0-dev` one.
+  krb5_image_tag: 1.21.1-stackable26.7.0
+  opa_version: "1.20.2"
+
+dimensions:
+  # A case wanting only the newest says `- hbase_version: last`. Phoenix ships only in the 2.x
+  # images, so a case reads the major version to decide whether to configure and test it. Keep in
+  # version order: `last` is positional, not semver.
+  hbase_version:
+    type: image
+    values: ["2.6.6", "2.6.7", "3.0.0"]
+    default: "3.0.0"
+
+  # The HDFS that holds `hbase.rootdir`.
+  hadoop_version:
+    type: image
+    values: ["3.4.3", "3.5.0"]
+    default: "3.5.0"
+
+  # The ZooKeeper holding the masters' election and HDFS's failover lock.
+  zookeeper_version:
+    type: image
+    values: ["3.9.5", "3.9.6"]
+    default: "3.9.5"
+
+  # The ListenerClass of every HBase role and of the HDFS namenodes and datanodes.
+  listener_class:
+    values: ["cluster-internal", "external-unstable"]
+    default: "cluster-internal"
+
+  # The Omid TSO server and example clients of `omid`.
+  omid_version:
+    type: image
+    values: ["1.1.3"]
+    default: "1.1.3"
+
+  # The realm of the KDC `kerberos` runs. `PROD.MYCORP` is one that differs from the cluster domain.
+  kerberos_realm:
+    values: ["CLUSTER.LOCAL", "PROD.MYCORP"]
+    default: "CLUSTER.LOCAL"
+
+presets:
+  # The newest HBase, HDFS and ZooKeeper, the realm that differs from the cluster domain, and every
+  # ListenerClass.
+  nightly:
+    set:
+      hbase_version: last
+      hadoop_version: last
+      zookeeper_version: last
+      kerberos_realm: last
+  # One case, everything pinned to last.
+  smoke_latest:
+    cases:
+      - smoke
+    others: last
+  # No `openshift` preset: OpenShift is detected, so on an OpenShift cluster `nightly` is that run.
+
+# Put on the generated namespace before any task runs.
+namespace:
+  labels:
+    - name: pod-security.kubernetes.io/enforce
+      value: privileged
+      if: facts.cluster.openshift
+
+# As stackabletech/hbase-operator tests/release.yaml. `jig run` installs those the cluster lacks.
+operators:
+  commons: 0.0.0-dev
+  secret: 0.0.0-dev
+  listener: 0.0.0-dev
+  zookeeper: 0.0.0-dev
+  hdfs: 0.0.0-dev
+  hbase: 0.0.0-dev
+  opa: 0.0.0-dev

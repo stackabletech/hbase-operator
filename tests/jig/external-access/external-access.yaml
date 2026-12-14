@@ -1,0 +1,117 @@
+# **Needs an hbase-operator from 26.11 on** for HBase 2.6.7 and 3.0.0, which have no 26.7.0 images.
+# ZooKeeper 3.9.6 has none either: with the 26.7.0 zookeeper-operator, run
+# `--set zookeeper_version=3.9.5`.
+#
+# The claim: each role and rolegroup gets the ListenerClass it is configured with, and HBase is
+# used through those Listeners. The masters and region servers announce their Listener's address and
+# node port, a client that has only the discovery ConfigMap reads and writes through both region
+# servers' node ports, and each REST server serves through its own.
+#
+# Why the claim goes that far:
+# - Services being NodePorts alone would pass a cluster announcing its pod IPs, which no client
+#   outside the cluster can reach, so the case uses HBase through the Listeners.
+# - The classes carry an annotation, asserted on each Service. Both classes are NodePorts, so
+#   without it a rolegroup's class falling back to its role's would still pass.
+# - The cluster's `Available` condition is asserted.
+#
+# Configuration choices, each with its reason:
+# - `dfsReplication: 1`: the shared ../hdfs.yaml has one datanode, so a block has one replica either
+#   way.
+# - `hdfsConfigMapName` names `test-hdfs`, the HdfsCluster's discovery ConfigMap, not an object
+#   internal to the hdfs-operator.
+# - No ServiceAccount or Role: nothing in the case runs under them.
+#
+# What tells each dimension's values apart:
+# - hbase_version: nothing reads the version back. Each runs its own client against its own servers.
+dimensions:
+  - hbase_version
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+      - manifests: listener-classes.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 15m
+    steps:
+      - manifests: hbase.yaml
+      - manifests: hbase-assert.yaml
+
+  - id: client
+    needs: [install-hbase]
+    timeout: 5m
+    vars:
+      hbase_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-hbase-master-external-unstable
+        field: spec.template.spec.containers[name=hbase].image
+    steps:
+      - manifests: client.yaml
+
+  # The addresses HBase announces, against its Listeners'. A `check:`, since a region server is ready
+  # before the master lists it.
+  - id: check-advertised
+    needs: [client]
+    timeout: 3m
+    vars:
+      master_0: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-master-external-unstable-0-listener, field: "status.ingressAddresses[0].address"}
+      master_0_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-master-external-unstable-0-listener, field: "status.ingressAddresses[0].ports.master"}
+      master_1: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-master-external-unstable-1-listener, field: "status.ingressAddresses[0].address"}
+      master_1_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-master-external-unstable-1-listener, field: "status.ingressAddresses[0].ports.master"}
+      unstable: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-unstable-0-listener, field: "status.ingressAddresses[0].address"}
+      unstable_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-unstable-0-listener, field: "status.ingressAddresses[0].ports.regionserver"}
+      stable: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-stable-0-listener, field: "status.ingressAddresses[0].address"}
+      stable_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-stable-0-listener, field: "status.ingressAddresses[0].ports.regionserver"}
+    steps:
+      - check:
+          program: external.sh
+          pod: hbase-client-0
+          args:
+            - advertised
+            - "{{ vars.master_0 }}:{{ vars.master_0_port }},{{ vars.master_1 }}:{{ vars.master_1_port }}"
+            - "{{ vars.unstable }}:{{ vars.unstable_port }},{{ vars.stable }}:{{ vars.stable_port }}"
+
+  # Creates the table, so it runs once.
+  - id: check-round-trip
+    needs: [check-advertised]
+    timeout: 5m
+    vars:
+      unstable: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-unstable-0-listener, field: "status.ingressAddresses[0].address"}
+      unstable_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-unstable-0-listener, field: "status.ingressAddresses[0].ports.regionserver"}
+      stable: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-stable-0-listener, field: "status.ingressAddresses[0].address"}
+      stable_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: test-hbase-regionserver-external-stable-0-listener, field: "status.ingressAddresses[0].ports.regionserver"}
+    steps:
+      - run:
+          program: external.sh
+          pod: hbase-client-0
+          args: [round-trip, "{{ vars.unstable }}:{{ vars.unstable_port }}", "{{ vars.stable }}:{{ vars.stable_port }}"]
+
+  # Reads the round trip's row, so it needs it written.
+  - id: check-rest
+    needs: [check-round-trip]
+    timeout: 3m
+    vars:
+      unstable: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: listener-test-hbase-restserver-external-unstable-0, field: "status.ingressAddresses[0].address"}
+      unstable_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: listener-test-hbase-restserver-external-unstable-0, field: "status.ingressAddresses[0].ports.rest-http"}
+      stable: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: listener-test-hbase-restserver-external-stable-0, field: "status.ingressAddresses[0].address"}
+      stable_port: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, name: listener-test-hbase-restserver-external-stable-0, field: "status.ingressAddresses[0].ports.rest-http"}
+    steps:
+      - run: {program: external.sh, pod: hbase-client-0, args: [rest, "{{ vars.unstable }}:{{ vars.unstable_port }}"]}
+      - run: {program: external.sh, pod: hbase-client-0, args: [rest, "{{ vars.stable }}:{{ vars.stable_port }}"]}

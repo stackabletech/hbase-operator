@@ -1,0 +1,103 @@
+# **Needs an hbase-operator from 26.11 on** for HBase 2.6.7 and 3.0.0, which have no 26.7.0 images.
+# ZooKeeper 3.9.6 has none either: with the 26.7.0 zookeeper-operator, run
+# `--set zookeeper_version=3.9.5`.
+#
+# The claim: HBase on a Kerberized HDFS authenticates its clients against an in-namespace MIT KDC and
+# authorizes them with HBase's own grants. A master and a region server refuse a connection without
+# Kerberos, an authenticated principal without a grant is refused, and testuser, granted CREATE by
+# HBase's own principal, creates a table and reads back what it wrote. The REST server refuses a
+# request without a ticket and serves one with.
+#
+# How the claims are made:
+# - The two refusals: a ticket and a grant being enough would pass a cluster that lets every client
+#   in. The unauthenticated connection is a raw preamble, since the HBase shell without a ticket
+#   refuses on the client's side and never asks the server. With
+#   `hbase.ipc.server.fallback-to-simple-auth-allowed` set, the case fails there.
+# - The grant is checked, so a grant that failed is not noticed only by the `create` after it.
+# - The principal HBase authenticated is read back with `whoami`, realm included.
+# - Each row's value is read back, and the REST server returns one of them.
+# - The REST server's 401 has to offer Negotiate, so a server refusing for another reason fails.
+# - Each claim is its own step in one client pod, so a failure names the claim.
+#
+# Left out, each with its reason:
+# - testuser writing and reading a file on HDFS: a claim about the hdfs-operator, which its own
+#   `kerberos` case makes. HBase storing its tables there is this case's.
+# - The `activeDirectory` Kerberos backend: it needs a manually set up domain controller.
+#   `kerberos-backend` is `mit` only and not a dimension here.
+# - A case-level ServiceAccount and Role: on OpenShift the KDC and the client get their own.
+#
+# What tells each dimension's values apart:
+# - hbase_version: nothing reads the version back. Each runs its own shell and REST server.
+# - listener_class: nothing. Every client is in the cluster, where a ClusterIP and a NodePort are
+#   reached alike.
+# - kerberos_realm: `whoami` has to name testuser in this realm, and the SecretClass, the KDC and
+#   every keytab are of it.
+dimensions:
+  - hbase_version
+  - hadoop_version: last
+  - zookeeper_version: last
+  - listener_class
+  - kerberos_realm
+
+consts:
+  # The keytab of `stackable-secret-operator@<realm>`; kerberos-secretclass.yaml says how to make one.
+  secret_operator_keytabs:
+    CLUSTER.LOCAL: BQIAAABdAAEADUNMVVNURVIuTE9DQUwAGXN0YWNrYWJsZS1zZWNyZXQtb3BlcmF0b3IAAAABZAYWIgEAFAAgm8MCZ8B//XF1tH92GciD6/usWUNAmBTZnZQxLua2TkgAAAAB
+    PROD.MYCORP: BQIAAABbAAEAC1BST0QuTVlDT1JQABlzdGFja2FibGUtc2VjcmV0LW9wZXJhdG9yAAAAAWQZa0EBABQAIC/EnFNejq/K5lX6tX+B3/tkI13TCzkPB7d2ggCIEzE8AAAAAQ==
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: krb5-kdc.yaml
+      - manifests: kerberos-secretclass.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-kdc, install-zookeeper]
+    timeout: 15m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: client
+    needs: [install-hbase]
+    timeout: 5m
+    vars:
+      hbase_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-hbase-master-default
+        field: spec.template.spec.containers[name=hbase].image
+    steps:
+      - manifests: client.yaml
+
+  # A refusal does not change on retry, and the grant and the round trip are not idempotent, so
+  # every step is a `run:`.
+  - id: check-refusals
+    needs: [client]
+    timeout: 5m
+    steps:
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [no-ticket]}
+
+  - id: check-access
+    needs: [check-refusals]
+    timeout: 10m
+    steps:
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [whoami]}
+      - run: {program: grant.sh, pod: test-hbase-master-default-0, container: hbase}
+      # After the grant, so a grant that reaches beyond testuser fails here.
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [create-as-stranger]}
+        rejected: 'AccessDeniedException: Insufficient permissions'
+        control: {args: [create-as-testuser]}
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [round-trip]}
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [rest]}

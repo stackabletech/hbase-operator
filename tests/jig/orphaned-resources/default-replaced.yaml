@@ -1,0 +1,80 @@
+# 05-errors names a Service `test-hbase-regionserver-default-listener`, which does not exist; the
+# per-pod Listener's Service is `test-hbase-regionserver-default-0-listener`, asserted here with its
+# Listener and the rolegroup's `-headless` and `-metrics` Services. The role's PodDisruptionBudget
+# stays, since the role does.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-regionserver-newrolegroup
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-regionserver-newrolegroup
+  labels:
+    jig.stackable.tech/assertion: match
+{%- for suffix in ["headless", "metrics"] %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-regionserver-newrolegroup-{{ suffix }}
+  labels:
+    jig.stackable.tech/assertion: match
+{%- endfor %}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-hbase-regionserver
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-regionserver-default
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hbase-regionserver-default-0
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-regionserver-default
+  labels:
+    jig.stackable.tech/assertion: absent
+{%- for suffix in ["headless", "metrics"] %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-regionserver-default-{{ suffix }}
+  labels:
+    jig.stackable.tech/assertion: absent
+{%- endfor %}
+---
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+  name: test-hbase-regionserver-default-0-listener
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-regionserver-default-0-listener
+  labels:
+    jig.stackable.tech/assertion: absent

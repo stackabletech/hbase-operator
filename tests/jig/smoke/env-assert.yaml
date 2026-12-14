@@ -1,0 +1,27 @@
+{#- The envOverrides of each role and of its rolegroup, read from the pods: both variables arrive,
+    and TEST_VAR, which both set, has the rolegroup's value. Read from the pods, so a StatefulSet
+    whose pods were not rolled fails too. -#}
+{%- for role in [
+    {"component": "master", "env": "MASTER"},
+    {"component": "regionserver", "env": "REGIONSERVER"},
+    {"component": "restserver", "env": "RESTSERVER"},
+] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    jig.stackable.tech/assertion: all
+    jig.stackable.tech/count: "2"
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/component: {{ role.component }}
+    app.kubernetes.io/role-group: default
+spec:
+  containers[name=hbase]:
+    env[name=TEST_VAR_FROM_ROLE]:
+      value: {{ role.env }}
+    env[name=TEST_VAR_FROM_ROLEGROUP]:
+      value: {{ role.env }}_RG
+    env[name=TEST_VAR]:
+      value: {{ role.env }}_RG
+{%- endfor %}
