@@ -1,18 +1,12 @@
-# The claim: a resource setting can arrive three ways, the role's config, a rolegroup override of
-# it, and a Kubernetes podOverride, and each one arrives where it should without leaking into the
-# others. Then the operator's heap arithmetic has to follow the memory limit it ended up with, and
-# the JVM has to run with that heap.
+# A resource setting arrives through the role's config, a rolegroup override or a podOverride,
+# each without leaking into the others, and the heap follows the memory limit it ends up with, down
+# to the running JVM.
 #
-# With the 26.7.0 operators, run `--set hbase_version=2.6.6,zookeeper_version=3.9.5`: only HBase
-# 2.6.6 has a 26.7.0 image, and ZooKeeper 3.9.6 has none.
+# One row per StatefulSet, read by hbase.yaml and `check-heap`. The masters and REST servers have no
+# `resources` and show the operator's defaults.
 #
-# One row per StatefulSet and what the operator should compute for it, written once and read by
-# hbase.yaml and the `check-heap` task. The masters and REST servers have no `resources` and show the
-# operator's defaults.
-#
-# `heap` is 80% of the memory limit rounded down to whole MiB. It is written out rather than
-# computed here on purpose: a table that derives the expected value the same way the operator does
-# asserts nothing.
+# `heap` is 80% of the memory limit rounded down to whole MiB, written out on purpose: computing it
+# here the way the operator does would assert nothing.
 consts:
   statefulsets:
     - {name: master-default,                            cpu_min: 250m, cpu_max: "1",   memory: 1Gi,   heap: 819}
@@ -22,8 +16,7 @@ consts:
     - {name: restserver-default,                        cpu_min: 100m, cpu_max: 400m,  memory: 512Mi, heap: 409}
 
 dimensions:
-  # Newest only: it tests how the operator computes resources, and `bin/hbase` turns HBASE_HEAPSIZE
-  # into -Xmx the same way in every version.
+  # Newest only: `bin/hbase` turns HBASE_HEAPSIZE into -Xmx the same way in every version.
   - hbase_version: last
   - hadoop_version: last
   - zookeeper_version: last
@@ -55,8 +48,6 @@ tasks:
     needs: [install-hbase]
     timeout: 2m
     steps:
-      # `run:`, not `check:`: install-hbase already asserted readiness, so every JVM has started
-      # with whatever flags it was going to get.
       - run: >
           ./check_heap.sh {{ namespace }}
           {% for row in consts.statefulsets %}test-hbase-{{ row.name }}-0:{{ row.heap }} {% endfor %}

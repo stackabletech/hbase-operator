@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # Usage: hbase_as.sh <user> <claim>
 #
-# Runs HBase shell commands as `<user>/access-hbase.<namespace>.svc.cluster.local`, one of admin,
-# developer, public and readonlyuser, and checks one claim about what the policy in
-# opa-cluster.yaml lets that user do. The shell runs with `--noninteractive`, so it stops at the
-# first command that fails and exits non-zero: an allowed claim passes only when every command
-# succeeded. A refused claim runs the shell as it is, and the step's `rejected:` says what the
-# refusal has to show.
+# Runs HBase shell commands as `<user>/access-hbase.<namespace>.svc.cluster.local`.
+# `--noninteractive` makes the shell stop at the first command that fails and exit non-zero.
 #
 # The shell's `exists` asks whether a table exists, so a row's existence, which is what reaches the
 # authorizer's preExists, is asked through the Java client the shell runs on.
@@ -18,8 +14,8 @@ claim=$2
 namespace=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
 
 # The HDFS discovery files spell the realm `${env.KERBEROS_REALM}`, which config-utils does not
-# resolve, so it is substituted here. config-utils reads it from the environment
-# for hbase-site.xml's `${env:KERBEROS_REALM}`.
+# resolve, so it is substituted here. hbase-site.xml's `${env:KERBEROS_REALM}` is read from the
+# environment.
 KERBEROS_REALM=$(grep -oP 'default_realm = \K.*' /stackable/kerberos/krb5.conf)
 export KERBEROS_REALM
 sed -e "s/\${env.KERBEROS_REALM}/$KERBEROS_REALM/g" /stackable/conf/hdfs_mount/core-site.xml > /stackable/conf/hbase/core-site.xml
@@ -158,8 +154,8 @@ EOF
     expect 'value=42extra' "row2"
     expect '^true$' "exists on row2"
     ;;
-  # Refused for one user and allowed for another, who is the step's control. What they write is
-  # named after the user, so the control's write is not the one refused-writes-absent looks for.
+  # What these write is named after the user, so the control's write is not the one
+  # refused-writes-absent looks for.
   put-public)
     refused <<EOF
 put 'public:test', 'row_$user', 'cf1', 'unauthorized'
@@ -181,7 +177,6 @@ create 'public:${user}_table', 'cf1'
 EOF
     ;;
   refused-writes-absent)
-    # The refused writes left nothing behind.
     allowed <<'EOF'
 get 'public:test', 'row_developer'
 get 'developers:test', 'row_readonlyuser'

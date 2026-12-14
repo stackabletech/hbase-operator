@@ -1,6 +1,5 @@
-{#- The envOverrides of each role and of its rolegroup, read from the pods: both variables arrive,
-    and TEST_VAR, which both set, has the rolegroup's value. Read from the pods, so a StatefulSet
-    whose pods were not rolled fails too. -#}
+{#- Read from the pods, so a StatefulSet whose pods were not rolled fails too. TEST_VAR, set on the
+    role and the rolegroup, has the rolegroup's value. -#}
 {%- for role in [
     {"component": "master", "env": "MASTER"},
     {"component": "regionserver", "env": "REGIONSERVER"},

@@ -1,7 +1,5 @@
-# 05-errors names a Service `test-hbase-regionserver-default-listener`, which does not exist; the
-# per-pod Listener's Service is `test-hbase-regionserver-default-0-listener`, asserted here with its
-# Listener and the rolegroup's `-headless` and `-metrics` Services. The role's PodDisruptionBudget
-# stays, since the role does.
+# `newrolegroup` in place of `default`, whose objects are gone, its per-pod Listener and that
+# Listener's Service included. The role's PodDisruptionBudget stays, since the role does.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

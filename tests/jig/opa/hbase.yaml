@@ -68,7 +68,7 @@ status:
   replicas: {{ statefulset[1] }}
 {%- endfor %}
 ---
-# Every role asks OPA, at the `hbase` package's `allow` rule, and acts on the answer.
+# The masters ask this OPA and not in dry-run mode, in which the authorizer only logs its decisions.
 apiVersion: v1
 kind: ConfigMap
 metadata:

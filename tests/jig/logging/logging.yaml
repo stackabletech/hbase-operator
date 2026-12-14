@@ -1,23 +1,11 @@
-# **Needs an hbase-operator from release-26.11 on**: the aggregator expects the `containerdebug`
-# logs, which hbase-operator ships from then on (stackabletech/hbase-operator#832).
-#
-# Checks that the log output of every HBase role reaches a Vector aggregator in the expected shape,
-# for automatic and custom log configuration. The aggregator's Vector config filters events per pod
-# and container, and the python check asserts every one of those counters moved.
-#
-# This is also the only HBase case with a Vector agent, so it owns the sidecar assertions: the
-# `vector` container's env and resources in hbase.yaml. The rolegroup ConfigMap's `vector.yaml` is
-# not compared: a wrong source, input or endpoint stops events arriving, which the aggregation check
-# sees, and a transport setting such as compression or a buffer option is not part of the claim.
-#
-# What tells the `hbase_version` values apart: the `hbase` container's image in hbase.yaml. The rest
-# is the same claim on every version, run on each because the log files are written by the image's
-# own log4j2.
+# Every HBase role's log output reaches a Vector aggregator, per pod and container, for automatic
+# and custom log configuration. The rolegroup ConfigMap's `vector.yaml` is not compared: a wrong
+# source or endpoint stops events arriving, which `check-log-aggregation` sees.
 dimensions:
+  # Every version: the log files are written by the image's own log4j2.
   - hbase_version
-  # HBase only stores its tables and keeps its election there.
-  - hadoop_version: last
-  - zookeeper_version: last
+  - hadoop_version
+  - zookeeper_version
 
 tasks:
   - id: install-vector-aggregator
@@ -53,7 +41,6 @@ tasks:
     steps:
       - manifests: hbase.yaml
 
-  # Mounts the HDFS discovery ConfigMap, which exists only once the operator has reconciled.
   - id: test-runner
     needs: [install-hdfs]
     timeout: 5m
@@ -64,8 +51,8 @@ tasks:
     needs: [install-hbase, test-runner]
     timeout: 5m
     steps:
-      # An assertion, so it polls: a log line still has to be written, tailed, shipped and counted
-      # after the pods are ready.
+      # Polled: a log line still has to be written, tailed, shipped and counted after the pods are
+      # ready.
       - check:
           program: test_log_aggregation.py
           pod: test-runner-0

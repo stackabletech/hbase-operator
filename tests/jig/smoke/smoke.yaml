@@ -1,33 +1,13 @@
-# Two masters, two region servers and two REST servers on an HDFS with two namenodes, and a
-# ZooKeeper both use.
+# Two masters, two region servers and two REST servers on an HDFS with two namenodes and a shared
+# ZooKeeper serve reads, writes, metrics, Phoenix (2.x only) and HBCK2. Role and rolegroup
+# `envOverrides` both reach the pods; nothing in HBase reads them, so the pod spec is the claim.
 #
-# **Needs an hbase-operator newer than 26.7.0.** Every object's `app.kubernetes.io/managed-by` label
-# is `hbase.stackable.tech_hbasecluster` from stackabletech/hbase-operator#795 on, and
-# `hbase.stackable.com_hbasecluster` before, and the rendered configs carry
-# `hbase.client.bootstrap.servers` from stackabletech/hbase-operator#815 on, and the containerdebug
-# env is `FILE_LOG_*` from stackabletech/hbase-operator#832 on. HBase 2.6.7 and 3.0.0 and ZooKeeper
-# 3.9.6 have no 26.7.0 images.
-#
-# Each role and its rolegroup set `envOverrides`, and env-assert.yaml reads them from the pods: both
-# arrive, and the rolegroup's value wins where both set the same variable. Nothing in HBase reads
-# these variables, so the pod spec is the whole claim.
-#
-# The Vector agent is off: the `logging` case covers it. There is no chaos monkey step deleting pods
-# under the cluster, because the cluster does not survive it (stackabletech/hbase-operator#404).
-#
-# What tells each dimension's values apart:
-# - hbase_version: `check-cluster`, which reads the version HBase reports, and Phoenix, configured
-#   and tested on 2.x only.
-# - hadoop_version, zookeeper_version: nothing, so each runs on its newest version only. HBase
-#   stores its tables on the one and keeps its election in the other, and `check-cluster` and
-#   `check-round-trip` need both whichever runs.
-# - listener_class: the Listeners' address type and the listener volumes' annotations in
-#   hbase-assert.yaml. The round trip passes for both classes, since a pod reaches a ClusterIP and a
-#   NodePort alike.
+# The Vector agent is off: `logging` covers it. No step deletes pods under the cluster, because it
+# does not survive that (stackabletech/hbase-operator#404).
 dimensions:
   - hbase_version
-  - hadoop_version: last
-  - zookeeper_version: last
+  - hadoop_version
+  - zookeeper_version
   - listener_class
 
 tasks:
@@ -68,7 +48,6 @@ tasks:
     needs: [install-hbase]
     timeout: 2m
     steps:
-      # A file inside a running container, which no assertion can reach.
       - check: |
           kubectl exec -n {{ namespace }} --container hbase test-hbase-master-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
           kubectl exec -n {{ namespace }} --container hbase test-hbase-regionserver-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
@@ -81,7 +60,6 @@ tasks:
       - manifests: ../test-runner.yaml
 
   # HBase's own view of the cluster: the version, the master election, every region server live.
-  # A program because jig cannot assert on an HTTP endpoint inside the cluster.
   - id: check-cluster
     needs: [install-hbase, test-runner]
     timeout: 3m
@@ -91,8 +69,7 @@ tasks:
           pod: test-runner-0
           args: [cluster, "{{ namespace }}", "{{ dimensions.hbase_version.version }}"]
 
-  # Rows written through one REST server and read back through the other, once per compression
-  # codec, so both REST servers reach the region servers.
+  # Rows written through one REST server and read back through the other, once per codec.
   - id: check-round-trip
     needs: [check-cluster]
     timeout: 5m
@@ -120,7 +97,6 @@ tasks:
           pod: test-runner-0
           response: {status: 200, body: {$jig/regex: '(?ms).*^ugi_metrics_get_groups_num_ops.*'}}
 
-  # Phoenix's example: load a CSV into a table and query it back.
   - id: check-phoenix
     needs: [check-round-trip]
     if: dimensions.hbase_version.version | split(pat=".") | first == "2"

@@ -1,5 +1,4 @@
-{#- The grace periods are each role's gracefulShutdownTimeout. The region servers' two minutes are
-    what the region mover runs inside. -#}
+{#- The grace periods are each role's gracefulShutdownTimeout in hbase.yaml. -#}
 {%- for r in [["master", 60], ["regionserver", 120], ["restserver", 60]] %}
 ---
 apiVersion: apps/v1

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Usage: kerberos.sh <claim>
 #
-# Runs in the client, which has the keytabs of testuser and stranger, and checks one claim about
-# what HBase does with or without a Kerberos ticket. The HBase shell runs with `--noninteractive`, so
-# it stops at the first command that fails and exits non-zero.
+# Runs in the client pod, which has the keytabs of testuser and stranger. `--noninteractive` makes
+# the HBase shell stop at the first command that fails and exit non-zero.
 set -euo pipefail
 
 claim=$1
@@ -12,8 +11,8 @@ namespace=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
 realm=$(grep -oP 'default_realm = \K.*' /stackable/kerberos/krb5.conf)
 
 # The HDFS discovery files spell the realm `${env.KERBEROS_REALM}`, which config-utils does not
-# resolve, so it is substituted here. config-utils reads it from the environment
-# for hbase-site.xml's `${env:KERBEROS_REALM}`.
+# resolve, so it is substituted here. hbase-site.xml's `${env:KERBEROS_REALM}` is read from the
+# environment.
 export KERBEROS_REALM=$realm
 sed -e "s/\${env.KERBEROS_REALM}/$realm/g" /stackable/conf/hdfs_mount/core-site.xml > /stackable/conf/hbase/core-site.xml
 sed -e "s/\${env.KERBEROS_REALM}/$realm/g" /stackable/conf/hdfs_mount/hdfs-site.xml > /stackable/conf/hbase/hdfs-site.xml
@@ -48,9 +47,8 @@ expect() {
 
 case $claim in
   no-ticket)
-    # What a client without a ticket sends: the connection preamble with SIMPLE (80) as its
-    # authentication. The HBase client refuses to send it without a ticket when it is configured for
-    # Kerberos, so asking the shell would show the client's refusal, not the server's.
+    # The connection preamble with SIMPLE (80) authentication, sent raw: the HBase shell configured
+    # for Kerberos refuses on the client's side without a ticket and never asks the server.
     for server in test-hbase-master-default-0-listener:16000 test-hbase-regionserver-default-0-listener:16020; do
       reply=$(python3 - "${server%:*}" "${server#*:}" <<'PYTHON'
 import socket
@@ -74,7 +72,6 @@ PYTHON
     done
     ;;
   whoami)
-    # The principal HBase authenticated, realm included.
     kinit_as testuser
     allowed <<'SHELL'
 whoami
@@ -82,9 +79,6 @@ SHELL
     expect "^testuser/access-hbase\.$namespace\.svc\.cluster\.local@$realm \(auth:KERBEROS\)$" "whoami"
     ;;
   create-as-stranger | create-as-testuser)
-    # A table named after the principal: stranger, authenticated without the grant testuser has,
-    # is refused, and the step's `rejected:` says what the refusal has to show. testuser is its
-    # control.
     user=${claim#create-as-}
     kinit_as "$user"
     /stackable/hbase/bin/hbase shell --noninteractive <<SHELL
@@ -107,9 +101,8 @@ SHELL
     expect '^3 row\(s\)' "count of test"
     ;;
   rest)
-    # Without a ticket the REST server refuses with an offer of Negotiate, with one it serves the
-    # row the round trip wrote. `-q` skips the image's .curlrc, whose `fail` turns the 401 into an
-    # error and whose `retry` repeats a refused connection for 20 minutes.
+    # `-q` skips the image's .curlrc, whose `fail` turns the 401 into an error and whose `retry`
+    # repeats a refused connection for 20 minutes.
     url="https://test-hbase-restserver-default-headless.$namespace.svc.cluster.local:8080/test/row1/cf1:"
     headers=$(curl -q --silent --insecure --max-time 30 --output /dev/null --dump-header - "$url")
     if ! grep --quiet ' 401' <<<"$(head -1 <<<"$headers")" \

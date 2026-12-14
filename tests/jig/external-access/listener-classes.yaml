@@ -1,6 +1,5 @@
-# Both NodePort. The annotation tells them apart: the stock `external-unstable` is a
-# NodePort too, so without it a rolegroup's class falling back to its role's, or the role's to a
-# stock class, would still pass.
+# Both NodePort, told apart by the annotation: the stock `external-unstable` is a NodePort too, so
+# without it a fallback to the role's class or a stock one would still pass.
 {%- for class in ["stable", "unstable"] %}
 ---
 apiVersion: listeners.stackable.tech/v1alpha1

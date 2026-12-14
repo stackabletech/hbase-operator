@@ -23,8 +23,6 @@ status:
   updatedNumberScheduled: {$jig/sameAs: status.desiredNumberScheduled}
   numberAvailable: {$jig/sameAs: status.desiredNumberScheduled}
 ---
-# `checked_table_name` and the namespace rules are what the HBase authorizer sends; the principals
-# are this namespace's.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -91,7 +89,6 @@ data:
     }
 
     match_entire(pattern, value) if {
-        # Add the anchors ^ and $
         pattern_with_anchors := concat("", ["^", pattern, "$"])
 
         regex.match(pattern_with_anchors, value)
@@ -139,11 +136,11 @@ data:
     }
 
     groups_for_user := {
-        "hbase/test-hbase.{{ namespace }}.svc.cluster.local@CLUSTER.LOCAL": ["admins"],
-        "admin/access-hbase.{{ namespace }}.svc.cluster.local@CLUSTER.LOCAL": ["admins"],
-        "developer/access-hbase.{{ namespace }}.svc.cluster.local@CLUSTER.LOCAL": ["developers"],
-        "public/access-hbase.{{ namespace }}.svc.cluster.local@CLUSTER.LOCAL": ["public"],
-        "readonlyuser/access-hbase.{{ namespace }}.svc.cluster.local@CLUSTER.LOCAL": [],
+        "hbase/test-hbase.{{ namespace }}.svc.cluster.local@{{ dimensions.kerberos_realm }}": ["admins"],
+        "admin/access-hbase.{{ namespace }}.svc.cluster.local@{{ dimensions.kerberos_realm }}": ["admins"],
+        "developer/access-hbase.{{ namespace }}.svc.cluster.local@{{ dimensions.kerberos_realm }}": ["developers"],
+        "public/access-hbase.{{ namespace }}.svc.cluster.local@{{ dimensions.kerberos_realm }}": ["public"],
+        "readonlyuser/access-hbase.{{ namespace }}.svc.cluster.local@{{ dimensions.kerberos_realm }}": [],
     }
 
     acls := [
@@ -163,7 +160,7 @@ data:
             "resource": "hbase:namespace:public",
         },
         {
-            "identity": "user:readonlyuser/access-hbase.{{ namespace }}.svc.cluster.local@CLUSTER.LOCAL",
+            "identity": "user:readonlyuser/access-hbase.{{ namespace }}.svc.cluster.local@{{ dimensions.kerberos_realm }}",
             "action": "ro",
             "resource": "hbase:namespace:",
             # Restrict to read-only operation types; exercises matches_operation non-null branch.

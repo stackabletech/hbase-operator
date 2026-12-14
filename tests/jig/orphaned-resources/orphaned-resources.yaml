@@ -1,15 +1,7 @@
-# The claim: removing a role, or replacing a rolegroup, removes everything the operator created for
-# it and leaves the rest alone.
-#
-# With the 26.7.0 operators, run `--set hbase_version=2.6.6,zookeeper_version=3.9.5`: only HBase
-# 2.6.6 has a 26.7.0 image, and ZooKeeper 3.9.6 has none.
-#
-# Also checked: after each change the active master has to list exactly the region servers that
-# should be left, so a replaced rolegroup has to have joined HBase and the removed one to have left
-# it.
+# Removing a role, or replacing a rolegroup, removes everything the operator created for it and
+# leaves the rest alone. After each change the active master lists exactly the region servers left.
 dimensions:
-  # Newest only: it tests role and rolegroup lifecycle in the operator, and no assertion here could
-  # tell one version from another.
+  # Newest only: this tests the operator's role and rolegroup lifecycle, not HBase.
   - hbase_version: last
   - hadoop_version: last
   - zookeeper_version: last
@@ -42,7 +34,6 @@ tasks:
     needs: [install-hbase, test-runner]
     timeout: 10m
     steps:
-      # A merge patch, so `null` deletes the role and nothing else in the CR changes.
       - patch:
           apiVersion: hbase.stackable.tech/v1alpha1
           kind: HbaseCluster
@@ -51,9 +42,8 @@ tasks:
           spec:
             restServers: null
       - manifests: restserver-gone.yaml
-      # The active master's live region servers have to be exactly this one, registered under its
-      # pod's Listener Service as `<host>,<port>,<start code>`, entries joined by `;`. One that was
-      # shut down stays in the master's dead list, so that list says nothing here.
+      # Live region servers are `<host>,<port>,<start code>` under the pod's Listener Service, joined
+      # by `;`. A shut down one stays in the master's dead list, so that list says nothing here.
       - check:
           http: &master-server http://test-hbase-master-default-0.test-hbase-master-default-headless.{{ namespace }}.svc.cluster.local:16010/jmx?qry=Hadoop:service=HBase,name=Master,sub=Server
           pod: test-runner-0

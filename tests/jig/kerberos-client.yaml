@@ -1,5 +1,5 @@
-# One long-lived client with the keytabs of testuser and stranger. Its image is read from the master
-# StatefulSet, so `--image` reaches it too.
+# One long-lived client with the keytabs of the case's `kerberos_users`. Its image is read from the
+# master StatefulSet, so `--image` reaches it too.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -84,7 +84,7 @@ spec:
                 annotations:
                   secrets.stackable.tech/class: kerberos-{{ namespace }}
                   secrets.stackable.tech/scope: service=access-hbase
-                  secrets.stackable.tech/kerberos.service.names: testuser,stranger
+                  secrets.stackable.tech/kerberos.service.names: {{ consts.kerberos_users | join(sep=",") }}
               spec:
                 storageClassName: secrets.stackable.tech
                 accessModes: [ReadWriteOnce]

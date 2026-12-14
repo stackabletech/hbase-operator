@@ -1,35 +1,13 @@
-# **Needs an hbase-operator from 26.11 on** for HBase 2.6.7 and 3.0.0, which have no 26.7.0 images.
-# ZooKeeper 3.9.6 has none either: with the 26.7.0 zookeeper-operator, run
-# `--set zookeeper_version=3.9.5`.
+# Apache Omid runs transactions on this HBase: a TSO server stores its tables there, a transaction
+# writing two rows commits both with one commit timestamp, and snapshot isolation holds, as Omid's
+# `si` example checks.
 #
-# The claim: Apache Omid runs transactions on this HBase. A TSO server stores its commit and
-# timestamp tables there, a transaction writing two rows commits and both rows carry the same commit,
-# and snapshot isolation holds: a concurrent transaction reads the committed value and not one being
-# written, and the later of two conflicting transactions is rolled back.
-#
-# How the claims are made:
-# - Snapshot isolation, with Omid's own `si` example, which throws when a read or the rollback is
-#   not what snapshot isolation says. The `basic` example alone writes and commits and reads nothing
-#   back, so a TSO that hands out timestamps and commits without isolating anything would pass it.
-# - The committed rows read back from HBase: the values, and on each row the shadow cell Omid writes
-#   once a transaction has committed, both with one commit timestamp. Deleting one row's shadow cell
-#   fails `committed`.
-# - `si` is a `run:`: an isolation failure is final. `basic` is a `check:`, for a TSO that listens
-#   before it serves.
-# - An example is ended after two minutes. One that throws leaves its JVM running, so with the TSO
-#   unreachable it would otherwise run until the task's deadline rather than fail on the exception.
-#
-# The HbaseCluster has no `clusterConfig.listenerClass`: the field does not exist, and jig's apply
-# refuses it. The ListenerClass is the default, cluster-internal, either way.
-#
-# What tells each dimension's values apart:
-# - hbase_version: nothing reads the version back. Omid's client and TSO talk to each version's
-#   servers with the HBase client the Omid image bundles.
-# - omid_version: one value. The TSO server and the examples run that version's image.
+# The HbaseCluster leaves the ListenerClass at its default, cluster-internal: it has no
+# `clusterConfig.listenerClass`.
 dimensions:
   - hbase_version
-  - hadoop_version: last
-  - zookeeper_version: last
+  - hadoop_version
+  - zookeeper_version
   - omid_version
 
 tasks:
@@ -55,8 +33,7 @@ tasks:
     steps:
       - manifests: hbase.yaml
 
-  # The TSO server runs the Omid image of the same SDP build as HBase, so it moves with the image
-  # the operator picks.
+  # The TSO server runs the Omid image of the same SDP build as the HBase image the operator picks.
   - id: install-omid
     needs: [install-hbase]
     timeout: 5m
@@ -79,6 +56,7 @@ tasks:
     needs: [install-omid, create-table]
     timeout: 5m
     steps:
+      # Retried: the TSO server listens before it serves.
       - check: {program: omid.sh, pod: omid-tso-server-0, args: [basic]}
       - run: {program: omid.sh, pod: omid-tso-server-0, args: [si]}
       - run: {program: omid.sh, pod: test-hbase-master-default-0, container: hbase, args: [committed]}

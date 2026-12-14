@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Read the heap flag off the running HBase JVM's command line.
+# Usage: check_heap.sh <namespace> <pod>:<heap_mib>...
 #
-# hbase.yaml checks that the operator wrote HBASE_HEAPSIZE into hbase-env.sh. That passes just as
-# well when `bin/hbase` never turns it into -Xmx, or when another -Xmx follows it.
-#
-# Runs on the host: only the read has to happen inside the pod, so there is nothing to copy in.
+# Requires each pod's running HBase JVM to have -Xmx<heap_mib>m last on its command line. hbase.yaml
+# only sees HBASE_HEAPSIZE in hbase-env.sh, which passes when `bin/hbase` drops it or another -Xmx
+# follows.
 set -euo pipefail
 
 NAMESPACE="$1"
 
-# pod:expected_heap_mib pairs, passed in by the scenario from `consts.statefulsets`.
 TARGETS=("${@:2}")
 if [ ${#TARGETS[@]} -eq 0 ]; then
   echo "[FAIL] no targets given, expected pod:heap_mib pairs after the namespace"
@@ -20,8 +18,7 @@ for target in "${TARGETS[@]}"; do
   pod="${target%%:*}"
   expected="${target##*:}"
 
-  # One argument per line, from the process whose main class is a master, region server or REST
-  # server.
+  # The arguments, one per line, of the HBase master, region server or REST server process.
   # shellcheck disable=SC2016 # expanded by the shell in the container
   if ! args=$(kubectl exec -n "$NAMESPACE" "$pod" -c hbase -- sh -c '
     for cmdline in /proc/[0-9]*/cmdline; do

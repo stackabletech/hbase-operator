@@ -9,17 +9,22 @@
 #             copy missing an HFile
 #   restore   `snap` restored, and r1 reads back as 42
 #
-# Runs in snapshot-client, as the HBase client whose configuration is the master's.
+# Runs in snapshot-client.
 set -euo pipefail
 
-export AWS_ACCESS_KEY_ID=hbaseAccessKey
+# The key Garage creates with the bucket, from garage.yaml.
+export AWS_ACCESS_KEY_ID=GK31c0ffee31c0ffee31c0ffee
 # Read by the AWS SDK 1.x of Hadoop 3.3
-export AWS_SECRET_KEY=hbaseSecretKey
+export AWS_SECRET_KEY=deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef
 # Read by the AWS SDK 2.x of Hadoop 3.4
-export AWS_SECRET_ACCESS_KEY=hbaseSecretKey
-export AWS_ENDPOINT=http://minio:9000/
+export AWS_SECRET_ACCESS_KEY=deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+export AWS_ENDPOINT=http://garage:3900/
 export AWS_SSL_ENABLED=false
 export AWS_PATH_STYLE_ACCESS=true
+
+# Garage rejects a request signed for any region but its `s3_region`, and the image's wrapper sets
+# none. A generic option, so it has to come before the export's own arguments.
+region=-Dfs.s3a.endpoint.region=region-1
 
 # `export-snapshot-to-s3` links its jars into `libjars` here.
 cd /stackable/test
@@ -53,8 +58,8 @@ EOF
     expect "$out" '=> \["snap"\]' "list_snapshots after the table was dropped"
     ;;
   export)
-    # --no-checksum-verify for HBase 2.6.1, HBASE-28998.
-    out=$(export-snapshot-to-s3 --no-checksum-verify --snapshot snap \
+    # --no-checksum-verify until HBASE-28998: the checksum from HBASE-28625 breaks copies to S3.
+    out=$(export-snapshot-to-s3 "$region" --no-checksum-verify --snapshot snap \
       --copy-to s3a://hbase/snap --overwrite 2>&1 || true)
     expect "$out" 'Export Completed: snap' "export to S3"
     ;;
@@ -67,7 +72,7 @@ EOF
     expect "$out" '=> \[\]' "list_snapshots after deleting snap"
     ;;
   import)
-    out=$(export-snapshot-to-s3 --no-checksum-verify --snapshot snap \
+    out=$(export-snapshot-to-s3 "$region" --no-checksum-verify --snapshot snap \
       --copy-from s3a://hbase/snap --copy-to hdfs://test-hdfs/hbase --overwrite 2>&1 || true)
     expect "$out" 'Export Completed: snap' "import from S3"
     ;;

@@ -1,35 +1,16 @@
-# **Needs an hbase-operator from 26.11 on** for HBase 2.6.7 and 3.0.0, which have no 26.7.0 images.
-# ZooKeeper 3.9.6 has none either: with the 26.7.0 zookeeper-operator, run
-# `--set zookeeper_version=3.9.5`.
-#
-# The claim: a snapshot exported to S3 with the image's `export-snapshot-to-s3` can be imported
-# into an HBase that no longer has it, and restored with its data. The table is dropped and the
-# snapshot deleted before the import, so the restored row can only have come back through S3.
-#
-# The import verifies the copy in S3 before it copies anything, so a copy missing its HFile fails
-# there, which was tried by deleting the HFile from the bucket.
-#
-# Each step of the round trip is its own step in one client pod, so a failure names the step and is
-# not retried from a half-done state.
-#
-# What tells each dimension's values apart:
-# - hbase_version: nothing reads the version back. Each runs its own `export-snapshot-to-s3`, with
-#   the Hadoop and AWS SDK of that image.
+# A snapshot exported to S3 with the image's `export-snapshot-to-s3` can be imported into an HBase
+# that no longer has it, and restored with its data. The table is dropped and the snapshot deleted
+# before the import, so the restored row can only have come back through S3.
 dimensions:
   - hbase_version
-  - hadoop_version: last
-  - zookeeper_version: last
+  - hadoop_version
+  - zookeeper_version
 
 tasks:
-  - id: install-minio
+  - id: install-garage
     timeout: 10m
     steps:
-      - helm:
-          release: minio
-          chart: oci://registry-1.docker.io/bitnamicharts/minio
-          version: "14.6.9"
-          values: minio-values.yaml
-      - manifests: minio-assert.yaml
+      - manifests: garage.yaml
 
   - id: install-zookeeper
     timeout: 10m
@@ -60,9 +41,9 @@ tasks:
     steps:
       - manifests: snapshot-client.yaml
 
-  # Each step builds on the one before and none can be repeated as it is, so they are `run:`.
+  # `run:`, not retried: each step builds on the one before and cannot be repeated as it is.
   - id: round-trip
-    needs: [client, install-minio]
+    needs: [client, install-garage]
     timeout: 15m
     steps:
       - run: {program: snapshot.sh, pod: snapshot-client-0, args: [create]}

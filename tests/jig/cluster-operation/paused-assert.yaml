@@ -1,6 +1,5 @@
-# The StatefulSet claims are identical to running-assert.yaml, and that is the point rather than an
-# oversight: the CR now asks for two REST servers, so "still one" is what tells a paused operator
-# from one that ignored the pause. The condition at the end is only the operator's own claim.
+# The StatefulSets match running-assert.yaml on purpose: the CR asks for two REST servers, so "still
+# one" is what tells a paused operator from one that ignored the pause.
 {%- for role in ["master", "regionserver", "restserver"] %}
 ---
 apiVersion: apps/v1

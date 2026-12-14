@@ -57,14 +57,13 @@ admin.createTable(
     .setColumnFamily(org.apache.hadoop.hbase.client.ColumnFamilyDescriptorBuilder.of(family)).build,
   ['m'.to_java_bytes].to_java(Java::byte[]))
 servers = admin.getClusterMetrics.getLiveServerMetrics.keySet.to_a
-regions = admin.getRegions(name).to_a.sort_by { |r| r.getStartKey.to_s }
-[['a', '$2'], ['z', '$3']].each_with_index do |(row, address), i|
+locator = conn.getRegionLocator(name)
+[['a', '$2'], ['z', '$3']].each do |row, address|
   server = servers.find { |s| s.getAddress.toString == address }
   raise "no live region server at #{address}" unless server
-  admin.move(regions[i].getEncodedNameAsBytes, server)
+  admin.move(locator.getRegionLocation(row.to_java_bytes).getRegion.getEncodedNameAsBytes, server)
 end
 table = conn.getTable(name)
-locator = conn.getRegionLocator(name)
 [['a', '$2'], ['z', '$3']].each do |row, address|
   table.put(org.apache.hadoop.hbase.client.Put.new(row.to_java_bytes).addColumn(family, 'q'.to_java_bytes, "value-#{row}".to_java_bytes))
   value = String.from_java_bytes(table.get(org.apache.hadoop.hbase.client.Get.new(row.to_java_bytes)).getValue(family, 'q'.to_java_bytes))

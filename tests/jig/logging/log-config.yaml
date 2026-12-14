@@ -1,7 +1,5 @@
-# Custom log configuration for the custom-log-config rolegroups. Writes log4j2 XML to a file that
-# the Vector agent tails.
-#
-# Every HBase version here reads `log4j2.properties`, so there is no `log4j.properties`.
+# For the custom-log-config rolegroups: log4j2 XML to a file the Vector agent tails. No
+# `log4j.properties`: every HBase version here reads `log4j2.properties`.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -19,7 +17,6 @@ data:
     rootLogger.appenderRefs = FILE
     rootLogger.appenderRef.FILE.ref = FILE
 ---
-# The operator reads the aggregator address from here.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -28,10 +25,7 @@ data:
   ADDRESS: http://hbase-vector-aggregator:6123
 ---
 # Deliberately malformed events among valid ones, mounted into one pod's vector container so the
-# agent tails them.
-#
-# Only the log4j2 file: the HBase agent tails `*.log4j2.xml` and the stdout and stderr files, and no
-# `*.log4j.xml`.
+# agent tails them. Only a log4j2 file: the agent tails `*.log4j2.xml` but no `*.log4j.xml`.
 apiVersion: v1
 kind: ConfigMap
 metadata:

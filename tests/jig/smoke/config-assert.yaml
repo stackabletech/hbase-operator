@@ -1,9 +1,5 @@
-{#- The values in the rolegroup ConfigMaps that the operator derives and nothing else in the case
-    reads back: the masters' addresses a client bootstraps from, the znode the ZookeeperZnode
-    generated (read by the task), the heap from the memory limit, the DNS cache TTL per role and the
-    JVM option that loads it, where the Phoenix configOverrides land, and where log4j2 writes. The
-    rest of each file is the operator's fixed defaults: a wrong port or address there breaks the
-    cluster, which `check-cluster` and `check-round-trip` see. -#}
+{#- Only the derived values nothing else in the case reads back. A wrong port or address elsewhere
+    breaks the cluster, which `check-cluster` and `check-round-trip` see. -#}
 {%- set with_phoenix = dimensions.hbase_version.version | split(pat=".") | first == "2" %}
 {%- set bootstrap_servers = "test-hbase-master-default-0.test-hbase-master-default-headless." ~ namespace ~ ".svc.cluster.local:16000,test-hbase-master-default-1.test-hbase-master-default-headless." ~ namespace ~ ".svc.cluster.local:16000" %}
 {%- for rolegroup in [
@@ -53,7 +49,6 @@ data:
       - networkaddress.cache.ttl={{ rolegroup.dns_ttl }}
 {%- endfor %}
 ---
-# The discovery ConfigMap, which is what a client is given. Nothing else in the case reads it.
 apiVersion: v1
 kind: ConfigMap
 metadata:

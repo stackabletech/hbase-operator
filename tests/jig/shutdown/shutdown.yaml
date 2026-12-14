@@ -1,28 +1,10 @@
-# **Needs an hbase-operator from 26.11 on** for HBase 2.6.7 and 3.0.0, which have no 26.7.0 images,
-# and a ZooKeeper image of 3.9.6 for `zookeeper_version: last`, which 26.7.0 lacks. With the 26.7.0
-# zookeeper-operator, run `--set zookeeper_version=3.9.5`.
-#
-# The claim: a region server told to stop moves its regions to another region server first, with
-# the operator's `regionMover`. Region server 0 holds some of a table's 15 regions, its pod is
-# deleted, and region server 1 has to hold all of them and serve every row. The masters are
-# configured so nothing else moves a region in time: a dead region server is noticed after ten
-# minutes, and its regions wait for it to come back rather than being reassigned.
-#
-# How the claim is made:
-# - Region server 0 has to hold at least one region before it is stopped. Otherwise the case passes
-#   without the region mover moving anything when the master put every region on server 1.
-# - Every row reads back from region server 1, not only the region listing.
-# - The region server StatefulSet carries the region mover's settings, and the masters'
-#   hbase-site.xml the overrides the experiment depends on. Without the overrides the case cannot
-#   fail.
-# - The pod is deleted once, in a `run:` that is not retried.
-#
-# What tells each dimension's values apart:
-# - hbase_version: nothing reads the version back. Each runs its own region mover and shell.
+# A region server told to stop moves its regions to another region server first, with the
+# operator's `regionMover`. The masters are configured so nothing else moves a region in time.
+# hbase-assert.yaml checks those overrides too: without them the case cannot fail.
 dimensions:
   - hbase_version
-  - hadoop_version: last
-  - zookeeper_version: last
+  - hadoop_version
+  - zookeeper_version
 
 tasks:
   - id: setup
@@ -58,7 +40,6 @@ tasks:
           container: hbase
           args: [create]
 
-  # `delete:` does not wait for the pod to go, so `moved` polls while the region mover runs.
   - id: stop-region-server
     needs: [create-regions]
     timeout: 5m

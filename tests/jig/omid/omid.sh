@@ -22,11 +22,9 @@ create 'MY_TX_TABLE', {NAME => 'MY_CF', VERSIONS => '2147483647', TTL => '214748
 SHELL
     ;;
   basic | si)
-    # `basic` writes two rows in one transaction and commits it. `si` commits a value, reads it
-    # from a concurrent transaction while another overwrites it, and has a third conflicting
-    # transaction rolled back; it throws when a read or the rollback is not what snapshot isolation
-    # says. That exception leaves the JVM running on the HBase and TSO clients' threads, so the
-    # example is ended after two minutes.
+    # `si` throws when a read or the rollback is not what snapshot isolation says. An exception
+    # leaves the JVM running on the HBase and TSO clients' threads, so the example is ended after
+    # two minutes.
     if timeout 120 /stackable/omid-examples/run.sh "$1"; then
       exit 0
     elif [ $? -eq 124 ]; then

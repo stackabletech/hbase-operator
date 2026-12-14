@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Usage: regions.sh create|moved
 #
-# `create` makes table t1 with 15 regions and one row in each, with the balancer off, and requires
-# region server 0 to hold at least one of them, since the region mover has nothing to move
-# otherwise. `moved` requires region server 1 to hold all 15 and every row to read back.
+#   create   table t1 with 15 regions and a row in each, balancer off; region server 0 has to hold
+#            one of them, or its region mover has nothing to move
+#   moved    region server 1 holds all 15 regions and every row reads back
 #
-# Runs in a master pod, through the HBase shell.
+# Runs in a master pod.
 set -euo pipefail
 
 shell() {
@@ -18,11 +18,11 @@ regions_on() {
 
 case $1 in
   create)
-    # HexStringSplit cuts 00000000-ffffffff into 15 equal ranges, the first ending at 11111111, so
-    # rows 08, 18, ..., e8 land one in each region.
+    # HexStringSplit cuts 00000000-ffffffff into 15 equal ranges split at 11111111, 22222222, ...,
+    # eeeeeeee, so rows 0fffffff, 1fffffff, ..., efffffff land one in each region.
     puts=""
     for prefix in 0 1 2 3 4 5 6 7 8 9 a b c d e; do
-      puts+="put 't1', '${prefix}8', 'f1:v', 'region ${prefix}'"$'\n'
+      puts+="put 't1', '${prefix}fffffff', 'f1:v', 'region ${prefix}'"$'\n'
     done
     shell <<EOF
 balance_switch false

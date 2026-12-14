@@ -1,6 +1,5 @@
-# ../zookeeper.yaml with the ListenerClass on the ZooKeeper too. The field is
-# `servers.roleConfig.listenerClass`. A `clusterConfig.listenerClass` does not exist on the
-# ZookeeperCluster, and jig's apply refuses it.
+# ../zookeeper.yaml plus the ListenerClass, at `servers.roleConfig.listenerClass`: the
+# ZookeeperCluster has no `clusterConfig.listenerClass`.
 apiVersion: zookeeper.stackable.tech/v1alpha1
 kind: ZookeeperCluster
 metadata:

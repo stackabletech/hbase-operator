@@ -5,7 +5,6 @@ result=$(/stackable/phoenix/bin/psql.py /stackable/phoenix/examples/WEB_STAT.sql
 # expected: EU  150
 echo "Phoenix query result: $result"
 
-# split into elements
 IFS=" " read -r -a result <<< "$result"
 el0=${result[0]}
 el1=${result[1]}
