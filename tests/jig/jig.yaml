@@ -50,10 +50,9 @@ presets:
       zookeeper_version: last
       kerberos_realm: last
   # The LTS stack, once per case whose claims depend on the product versions. The cases leave HDFS
-  # and ZooKeeper free so this preset and `nightly` decide which versions run. Not `opa`: only
-  # HBase 3.0.0 has the OPA authorizer.
+  # and ZooKeeper free so this preset and `nightly` decide which versions run.
   lts:
-    cases: [smoke, kerberos, external-access, logging, omid, profiling, shutdown, snapshot-export]
+    cases: [smoke, kerberos, external-access, logging, omid, opa, profiling, shutdown, snapshot-export]
     set:
       hbase_version: "2.6.7"
       hadoop_version: "3.4.3"

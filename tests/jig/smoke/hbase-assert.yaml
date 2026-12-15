@@ -244,8 +244,9 @@ status:
   currentHealthy: 2
   disruptionsAllowed: 1
 ---
-{#- The REST servers' Listener is named by the listener-operator after the PVC, the others by the
-    hbase-operator, which labels them. #}
+{#- Every Listener is created by the listener-operator, named after its PVC and labelled from it:
+    `listener-<pod>` from the REST servers' PVC template, `<pod>-listener` from the others'
+    ephemeral volumes. #}
 apiVersion: listeners.stackable.tech/v1alpha1
 kind: Listener
 metadata:

@@ -1,4 +1,5 @@
-# The HDFS holding `hbase.rootdir` for every case but `smoke`, which also sets its ListenerClass.
+# The HDFS holding `hbase.rootdir` for every case but `smoke`, which also sets its ListenerClass,
+# and `kerberos` and `opa`, which add Kerberos. Each of those has its own hdfs.yaml.
 apiVersion: hdfs.stackable.tech/v1alpha1
 kind: HdfsCluster
 metadata:

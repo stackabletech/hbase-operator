@@ -26,8 +26,8 @@ spec:
       TEST_VAR_FROM_ROLE: {{ role.env }}
       TEST_VAR: {{ role.env }}
     config:
-      # The pods' terminationGracePeriodSeconds. The default of 20m is also how long the namespace
-      # controller waits between deletion retries, which outlasts a test's teardown.
+      # The pods' terminationGracePeriodSeconds. The defaults (20m master, 60m region server,
+      # 5m REST server) would outlast a test's teardown.
       gracefulShutdownTimeout: 1m
       listenerClass: {{ dimensions.listener_class }}
       logging:

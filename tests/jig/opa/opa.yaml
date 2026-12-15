@@ -6,11 +6,11 @@
 # - An allowed claim passes only when every command in it succeeded: the HBase shell prints `Took `
 #   after a failed command too, so counting those lines would pass with every command refused.
 # - In `public`, developer is refused a `create` and not a scan: a refused scan crashes the shell.
-# - Only the newest HBase: 3.0.0 is the only version with the OPA authorizer.
+# - Every HBase version: 2.6.x ships the OPA authorizer 0.3.0, 3.0.0 the authorizer 1.0.0.
 dimensions:
-  - hbase_version: last
-  - hadoop_version: last
-  - zookeeper_version: last
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
   - kerberos_realm
 
 consts:
@@ -93,8 +93,8 @@ tasks:
       - manifests: ../test-runner.yaml
 
   # The host is fully qualified: Jetty 12 (HBase 3.x) answers 400 to a host the server certificate
-  # does not name, and it names only fully qualified ones. From test-runner, since the HBase image's
-  # curl is too old to report headers.
+  # does not name, and it names only fully qualified ones. From test-runner, which needs no
+  # credentials.
   - id: check-rest-unauthenticated
     needs: [client, test-runner]
     timeout: 2m

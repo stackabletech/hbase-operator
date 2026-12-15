@@ -68,7 +68,7 @@ status:
   replicas: {{ statefulset[1] }}
 {%- endfor %}
 ---
-# The masters ask this OPA and not in dry-run mode, in which the authorizer only logs its decisions.
+# The masters ask this OPA and not in dry-run mode, in which the authorizer skips the call.
 apiVersion: v1
 kind: ConfigMap
 metadata:

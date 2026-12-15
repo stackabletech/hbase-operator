@@ -1,18 +1,23 @@
 # A resource setting arrives through the role's config, a rolegroup override or a podOverride,
 # each without leaking into the others, and the heap follows the memory limit it ends up with, down
-# to the running JVM.
+# to the running JVM. envOverrides merge the same way: the role's reach every region server
+# rolegroup, and a rolegroup's own value wins over the role's without leaking into its siblings.
 #
 # One row per StatefulSet, read by hbase.yaml and `check-heap`. The masters and REST servers have no
 # `resources` and show the operator's defaults.
 #
 # `heap` is 80% of the memory limit rounded down to whole MiB, written out on purpose: computing it
 # here the way the operator does would assert nothing.
+#
+# `test_var` is TEST_VAR in the region servers' environment. The role sets REGIONSERVER, two
+# rolegroups their own value. resources-from-role sets none, so a sibling's value leaking into it
+# shows up there.
 consts:
   statefulsets:
     - {name: master-default,                            cpu_min: 250m, cpu_max: "1",   memory: 1Gi,   heap: 819}
-    - {name: regionserver-resources-from-role,          cpu_min: 500m, cpu_max: "1",   memory: 1Gi,   heap: 819}
-    - {name: regionserver-resources-from-role-group,    cpu_min: 600m, cpu_max: "2",   memory: 2Gi,   heap: 1638}
-    - {name: regionserver-resources-from-pod-overrides, cpu_min: 700m, cpu_max: 2100m, memory: 1Gi,   heap: 819}
+    - {name: regionserver-resources-from-role,          cpu_min: 500m, cpu_max: "1",   memory: 1Gi,   heap: 819,  test_var: REGIONSERVER}
+    - {name: regionserver-resources-from-role-group,    cpu_min: 600m, cpu_max: "2",   memory: 2Gi,   heap: 1638, test_var: REGIONSERVER_RFRG}
+    - {name: regionserver-resources-from-pod-overrides, cpu_min: 700m, cpu_max: 2100m, memory: 1Gi,   heap: 819,  test_var: REGIONSERVER_RFPO}
     - {name: restserver-default,                        cpu_min: 100m, cpu_max: 400m,  memory: 512Mi, heap: 409}
 
 dimensions:
