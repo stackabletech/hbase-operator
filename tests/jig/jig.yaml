@@ -25,7 +25,7 @@ dimensions:
 
   zookeeper_version:
     type: image
-    values: ["3.9.6"]
+    values: ["3.9.5", "3.9.6"]
     default: "3.9.6"
 
   listener_class:
@@ -57,6 +57,13 @@ presets:
       hbase_version: "2.6.7"
       hadoop_version: "3.4.3"
       zookeeper_version: "3.9.6"
+    others: last
+  # The deprecated ZooKeeper, which HBase only talks to as a client. Smoke on everything else
+  # newest. Drop the preset and the value together once 3.9.5 leaves SDP.
+  zookeeper_deprecated:
+    cases: [smoke]
+    set:
+      zookeeper_version: "3.9.5"
     others: last
   smoke_latest:
     cases:
