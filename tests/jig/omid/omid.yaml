@@ -1,0 +1,62 @@
+# Apache Omid runs transactions on this HBase: a TSO server stores its tables there, a transaction
+# writing two rows commits both with one commit timestamp, and snapshot isolation holds, as Omid's
+# `si` example checks.
+#
+# The HbaseCluster leaves the ListenerClass at its default, cluster-internal: it has no
+# `clusterConfig.listenerClass`.
+dimensions:
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+  - omid_version
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  # The TSO server runs the Omid image of the same SDP build as the HBase image the operator picks.
+  - id: install-omid
+    needs: [install-hbase]
+    timeout: 5m
+    vars:
+      hbase_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-hbase-master-default
+        field: spec.template.spec.containers[name=hbase].image
+    steps:
+      - manifests: omid-tso.yaml
+
+  - id: create-table
+    needs: [install-hbase]
+    timeout: 3m
+    steps:
+      - run: {program: omid.sh, pod: test-hbase-master-default-0, container: hbase, args: [create-table]}
+
+  - id: check-transactions
+    needs: [install-omid, create-table]
+    timeout: 5m
+    steps:
+      # Retried: the TSO server listens before it serves.
+      - check: {program: omid.sh, pod: omid-tso-server-0, args: [basic]}
+      - run: {program: omid.sh, pod: omid-tso-server-0, args: [si]}
+      - run: {program: omid.sh, pod: test-hbase-master-default-0, container: hbase, args: [committed]}

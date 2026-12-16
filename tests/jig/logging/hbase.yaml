@@ -1,0 +1,138 @@
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+    vectorAggregatorConfigMapName: hbase-vector-aggregator-discovery
+{%- for role in ["masters", "regionServers", "restServers"] %}
+  {{ role }}:
+    config:
+      gracefulShutdownTimeout: 1m
+    roleGroups:
+      automatic-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hbase:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+{%- if role == "masters" %}
+        podOverrides:
+          spec:
+            containers:
+              - name: vector
+                volumeMounts:
+                  - name: prepared-logs
+                    mountPath: /stackable/log/prepared-logs
+            volumes:
+              - name: prepared-logs
+                configMap:
+                  name: prepared-logs
+{%- endif %}
+      custom-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              hbase:
+                custom:
+                  configMap: hbase-log-config
+{%- endfor %}
+---
+# The Vector sidecar on each rolegroup. `check-log-aggregation` cannot see an env var that leaves
+# the agent healthy while shipping unattributable events, or the agent's resources.
+{%- for role in ["master", "regionserver", "restserver"] %}
+{%- for role_group in ["automatic-log-config", "custom-log-config"] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ role }}-{{ role_group }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      # The aggregator counters would also pass for an operator that ignored `custom.configMap`.
+      volumes:
+        - name: log-config
+          configMap:
+{%- if role_group == "custom-log-config" %}
+            name: hbase-log-config
+{%- else %}
+            name: test-hbase-{{ role }}-{{ role_group }}
+{%- endif %}
+      containers:
+        - name: hbase
+{%- if dimensions.hbase_version.custom_image %}
+          image: "{{ dimensions.hbase_version.custom_image }}"
+{%- else %}
+          image: {$jig/contains: '/hbase:{{ dimensions.hbase_version.version }}-stackable'}
+{%- endif %}
+        - name: vector
+          env:
+            # Pointed at the wrong ConfigMap or key, vector starts, stays ready and ships nowhere.
+            - name: VECTOR_AGGREGATOR_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: hbase-vector-aggregator-discovery
+                  key: ADDRESS
+            # What every event says it came from. The aggregator filters on the pod name, so a wrong
+            # value here passes `check-log-aggregation`.
+            - name: CLUSTER_NAME
+              value: test-hbase
+            - name: ROLE_NAME
+              value: {{ role }}
+            - name: ROLE_GROUP_NAME
+              value: {{ role_group }}
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: LOG_DIR
+              value: /stackable/log
+            - name: DATA_DIR
+              value: /stackable/log/_vector-state
+            - name: VECTOR_CONFIG_YAML
+              value: /stackable/config/vector.yaml
+            - name: VECTOR_FILE_LOG_LEVEL
+              value: info
+            - name: VECTOR_LOG
+              value: info
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 250m
+              memory: 128Mi
+status:
+  readyReplicas: 1
+  replicas: 1
+{%- endfor %}
+{%- endfor %}

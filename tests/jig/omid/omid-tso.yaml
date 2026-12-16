@@ -1,0 +1,104 @@
+# The TSO server, which also runs the Omid examples as clients against itself. It creates
+# Omid's commit and timestamp tables in HBase before it starts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: omid-examples-client-config
+data:
+  hbase-omid-client-config.yml: |
+    omidClientConfiguration: !!org.apache.omid.tso.client.OmidClientConfiguration
+        connectionString: "localhost:24758"
+  log4j2.properties: |
+    status = warn
+    dest = err
+    name = PropertiesConfig
+
+    appender.console.type = Console
+    appender.console.target = SYSTEM_OUT
+    appender.console.name = console
+    appender.console.layout.type = PatternLayout
+    appender.console.layout.pattern = %d{ISO8601} %-5p [%t] %c{2}: %m%n
+
+    rootLogger = WARN,console
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: omid-tso-server
+  labels:
+    app: omid-tso-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: omid-tso-server
+  template:
+    metadata:
+      labels:
+        app: omid-tso-server
+    spec:
+      containers:
+        - name: omid-tso-server
+{%- if dimensions.omid_version.custom_image %}
+          image: "{{ dimensions.omid_version.custom_image }}"
+{%- else %}
+          image: oci.stackable.tech/sdp/omid:{{ dimensions.omid_version.version }}-stackable{{ vars.hbase_image | split(pat="-stackable") | last }}
+{%- endif %}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/bash, -x, -euo, pipefail, -c]
+          args:
+            - ./bin/omid.sh create-hbase-commit-table && ./bin/omid.sh create-hbase-timestamp-table && ./bin/omid.sh tso
+          resources:
+            # The TSO server needs this much, and JVM_FLAGS below.
+            requests:
+              memory: 4Gi
+              cpu: 500m
+            limits:
+              memory: 4Gi
+              cpu: "1"
+          volumeMounts:
+            - name: hbase-config
+              mountPath: /stackable/conf/hbase
+            - name: hdfs-config
+              mountPath: /stackable/conf/hdfs
+            - name: omid-examples-client-config
+              mountPath: /stackable/omid-examples/conf
+          env:
+            - name: HBASE_CONF_DIR
+              value: /stackable/conf/hbase
+            - name: HADOOP_CONF_DIR
+              value: /stackable/conf/hdfs
+            - name: JVM_FLAGS
+              value: -Xms3g -Xmx3g
+          ports:
+            # The port of `connectionString` above.
+            - containerPort: 24758
+              name: tso
+              protocol: TCP
+          readinessProbe:
+            failureThreshold: 12
+            periodSeconds: 10
+            successThreshold: 1
+            tcpSocket:
+              port: tso
+            timeoutSeconds: 2
+      volumes:
+        - name: hbase-config
+          configMap:
+            name: test-hbase
+        - name: hdfs-config
+          configMap:
+            name: test-hdfs
+        - name: omid-examples-client-config
+          configMap:
+            name: omid-examples-client-config
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: omid-tso-server
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1

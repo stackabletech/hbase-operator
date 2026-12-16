@@ -1,0 +1,52 @@
+# Kerberos and OPA authorization on HDFS too. The policy has no `hdfs` package, so HDFS
+# refuses everyone but its superusers, and `hbase=supergroup` is what lets HBase store its tables.
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: test-hdfs
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    zookeeperConfigMapName: test-znode
+    dfsReplication: 1
+    authentication:
+      tlsSecretClass: tls
+      kerberos:
+        secretClass: kerberos-{{ namespace }}
+    authorization:
+      opa:
+        configMapName: test-opa
+        package: hdfs
+{%- for role in [["nameNodes", 2], ["dataNodes", 1], ["journalNodes", 1]] %}
+  {{ role[0] }}:
+    config:
+      gracefulShutdownTimeout: 1m
+{%- if role[0] != "journalNodes" %}
+      listenerClass: cluster-internal
+{%- endif %}
+      logging:
+        enableVectorAgent: false
+    configOverrides:
+      core-site.xml:
+        hadoop.user.group.static.mapping.overrides: "dr.who=;nn=;nm=;jn=;testuser=supergroup;hbase=supergroup"
+    roleGroups:
+      default:
+        replicas: {{ role[1] }}
+{%- endfor %}
+{%- for statefulset in [["test-hdfs-namenode-default", 2], ["test-hdfs-journalnode-default", 1], ["test-hdfs-datanode-default", 1]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ statefulset[0] }}
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: {{ statefulset[1] }}
+  replicas: {{ statefulset[1] }}
+{%- endfor %}

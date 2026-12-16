@@ -1,0 +1,56 @@
+# A region server told to stop moves its regions to another region server first, with the
+# operator's `regionMover`. The masters are configured so nothing else moves a region in time.
+# hbase-assert.yaml checks those overrides too: without them the case cannot fail.
+dimensions:
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+      - manifests: hbase-assert.yaml
+
+  - id: create-regions
+    needs: [install-hbase]
+    timeout: 5m
+    steps:
+      - run:
+          program: regions.sh
+          pod: test-hbase-master-default-0
+          container: hbase
+          args: [create]
+
+  - id: stop-region-server
+    needs: [create-regions]
+    timeout: 5m
+    steps:
+      - delete:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: test-hbase-regionserver-default-0
+      - check:
+          program: regions.sh
+          pod: test-hbase-master-default-0
+          container: hbase
+          args: [moved]

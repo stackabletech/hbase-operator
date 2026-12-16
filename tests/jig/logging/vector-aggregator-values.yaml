@@ -1,0 +1,185 @@
+---
+role: Aggregator
+service:
+  ports:
+  - name: api
+    port: 8686
+    protocol: TCP
+    targetPort: 8686
+  - name: vector
+    port: 6123
+    protocol: TCP
+    targetPort: 6000
+customConfig:
+  api:
+    address: 0.0.0.0:8686
+    enabled: true
+  sources:
+    vector:
+      address: 0.0.0.0:6000
+      type: vector
+      version: "2"
+  transforms:
+    validEvents:
+      type: filter
+      inputs: [vector]
+      condition: is_null(.errors)
+    # An `hbase` event counts only from the log4j2 file the agent parses, the container's only file
+    # with either log config. The `vector` container's events are the agent's own, with no file.
+    filteredAutomaticLogConfigMasterHbase:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-master-automatic-log-config-0" &&
+        .container == "hbase" &&
+        .file == "hbase.log4j2.xml"
+    filteredAutomaticLogConfigMasterContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-master-automatic-log-config-0" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigMasterVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-master-automatic-log-config-0" &&
+        .container == "vector"
+    filteredCustomLogConfigMasterHbase:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-master-custom-log-config-0" &&
+        .container == "hbase" &&
+        .file == "hbase.log4j2.xml"
+    filteredCustomLogConfigMasterContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-master-custom-log-config-0" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigMasterVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-master-custom-log-config-0" &&
+        .container == "vector"
+    filteredAutomaticLogConfigRegionserverHbase:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-regionserver-automatic-log-config-0" &&
+        .container == "hbase" &&
+        .file == "hbase.log4j2.xml"
+    filteredAutomaticLogConfigRegionserverContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-regionserver-automatic-log-config-0" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigRegionserverVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-regionserver-automatic-log-config-0" &&
+        .container == "vector"
+    filteredCustomLogConfigRegionserverHbase:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-regionserver-custom-log-config-0" &&
+        .container == "hbase" &&
+        .file == "hbase.log4j2.xml"
+    filteredCustomLogConfigRegionserverContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-regionserver-custom-log-config-0" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigRegionserverVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-regionserver-custom-log-config-0" &&
+        .container == "vector"
+    filteredAutomaticLogConfigRestserverHbase:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-restserver-automatic-log-config-0" &&
+        .container == "hbase" &&
+        .file == "hbase.log4j2.xml"
+    filteredAutomaticLogConfigRestserverContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-restserver-automatic-log-config-0" &&
+        .container == "containerdebug"
+    filteredAutomaticLogConfigRestserverVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-restserver-automatic-log-config-0" &&
+        .container == "vector"
+    filteredCustomLogConfigRestserverHbase:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-restserver-custom-log-config-0" &&
+        .container == "hbase" &&
+        .file == "hbase.log4j2.xml"
+    filteredCustomLogConfigRestserverContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-restserver-custom-log-config-0" &&
+        .container == "containerdebug"
+    filteredCustomLogConfigRestserverVector:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-restserver-custom-log-config-0" &&
+        .container == "vector"
+    # Without it, `filteredInvalidEvents` stays at zero just as well when the agent never read the
+    # prepared events. The file holds valid ones too, so at least one has to pass the parser.
+    filteredPreparedLogsLog4j2:
+      type: filter
+      inputs: [validEvents]
+      condition: >-
+        .pod == "test-hbase-master-automatic-log-config-0" &&
+        .container == "prepared-logs" &&
+        .file == "prepared-logs.log4j2.xml"
+    filteredInvalidEvents:
+      type: filter
+      inputs: [vector]
+      condition: |-
+        .timestamp == from_unix_timestamp!(0) ||
+        is_null(.level) ||
+        is_null(.logger) ||
+        is_null(.message)
+  sinks:
+    test:
+      inputs: [filtered*]
+      type: blackhole
+    # Every event the agents send, so the log shows which pods and containers arrived when a
+    # `filtered*` counter stays at zero. Stays on: a failed CI run cannot be repeated with it
+    # switched on. `drop_newest`, so a stalled stdout cannot fail the test.
+    stdout:
+      inputs: [vector]
+      type: console
+      encoding:
+        codec: json
+      buffer:
+        when_full: drop_newest
+{%- if env.VECTOR_AGGREGATOR %}
+    # Forward everything on to an aggregator outside the run, when one is configured. `drop_newest`
+    # so back pressure from it cannot fail a test that is not about it.
+    aggregator:
+      inputs: [vector]
+      type: vector
+      routing:
+        endpoints:
+          - {{ env.VECTOR_AGGREGATOR }}
+      buffer:
+        when_full: drop_newest
+{%- endif %}

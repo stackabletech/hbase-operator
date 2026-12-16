@@ -1,0 +1,74 @@
+# HBase on a Kerberized HDFS authenticates clients against an MIT KDC and authorizes them with its
+# own grants. Without a ticket, or with one but no grant, a client is refused; testuser, granted
+# CREATE, writes a table and reads it back, also through the REST server.
+#
+# Left out:
+# - testuser using HDFS directly: the hdfs-operator's own `kerberos` case claims that.
+# - The `activeDirectory` Kerberos backend: it needs a manually set up domain controller.
+# - A case-level ServiceAccount and Role: on OpenShift the KDC and the client get their own.
+dimensions:
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+  - listener_class
+  - kerberos_realm
+
+consts:
+  kerberos_users: [testuser, stranger]
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-kdc, install-zookeeper]
+    timeout: 15m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: client
+    needs: [install-hbase]
+    timeout: 5m
+    vars:
+      hbase_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-hbase-master-default
+        field: spec.template.spec.containers[name=hbase].image
+    steps:
+      - manifests: ../kerberos-client.yaml
+
+  # `run:`, not retried: a refusal does not change on retry, and the grant and the round trip are
+  # not idempotent.
+  - id: check-refusals
+    needs: [client]
+    timeout: 5m
+    steps:
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [no-ticket]}
+
+  - id: check-access
+    needs: [check-refusals]
+    timeout: 10m
+    steps:
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [whoami]}
+      - run: {program: grant.sh, pod: test-hbase-master-default-0, container: hbase}
+      # After the grant, so a grant that reaches beyond testuser fails here.
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [create-as-stranger]}
+        rejected: 'AccessDeniedException: Insufficient permissions'
+        control: {args: [create-as-testuser]}
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [round-trip]}
+      - run: {program: kerberos.sh, pod: access-hbase-0, args: [rest]}

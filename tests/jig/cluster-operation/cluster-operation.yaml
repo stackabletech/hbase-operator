@@ -1,0 +1,167 @@
+# Walks the cluster through running -> paused -> stopped -> running, checking the CR's conditions
+# and the StatefulSets, then deletes every object the operator applied and requires each back. A row
+# written before the pause has to read back after the restart and after the sweep.
+dimensions:
+  # Newest only: it tests operator behaviour, which does not vary by version.
+  - hbase_version: last
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+      - manifests: running-assert.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: write-row
+    needs: [install-hbase, test-runner]
+    timeout: 5m
+    steps:
+      # Creating the table answers 201, and a retry after that 200.
+      - check:
+          http: http://test-hbase-restserver-default-0.test-hbase-restserver-default-headless.{{ namespace }}.svc.cluster.local:8080/cluster_operation/schema
+          pod: test-runner-0
+          method: PUT
+          headers: {accept: application/json}
+          json: {name: cluster_operation, ColumnSchema: [{name: cf}]}
+          response: {status: {$jig/regex: '20[01]'}}
+      - check:
+          http: &row http://test-hbase-restserver-default-0.test-hbase-restserver-default-headless.{{ namespace }}.svc.cluster.local:8080/cluster_operation/row-0/cf:value
+          pod: test-runner-0
+          method: PUT
+          headers: {content-type: application/octet-stream}
+          body: written before the cluster stopped
+          response: {status: 200}
+
+  - id: pause-hbase
+    needs: [write-row]
+    timeout: 5m
+    steps:
+      # The CR now asks for two REST servers; only the pause keeps the StatefulSet at one.
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+            restServers:
+              roleGroups:
+                default:
+                  replicas: 2
+      # One REST server already holds on the first poll, so only `remains:` catches an operator that
+      # ignored the pause. 30s is longer than a reconcile.
+      - manifests: paused-assert.yaml
+        remains: 30s
+
+  - id: stop-hbase
+    needs: [pause-hbase]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            clusterOperation:
+              stopped: true
+              reconciliationPaused: false
+            restServers:
+              roleGroups:
+                default:
+                  replicas: 1
+      - manifests: stopped-assert.yaml
+
+  - id: restart-hbase
+    needs: [stop-hbase]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: running-assert.yaml
+      - &read-row
+        check:
+          http: *row
+          pod: test-runner-0
+          headers: {accept: application/octet-stream}
+          response: {status: 200, body: written before the cluster stopped}
+
+  # Deletes every object of each kind that carries the operator's labels and the HbaseCluster as
+  # controller owner; each has to come back within 30s, so a kind the operator applies but does not
+  # watch fails. Each deletion starts from a quiet operator (rolled out, then a pause longer than a
+  # reconcile): an in-flight reconcile recreates an object whether or not its kind is watched.
+  # ConfigMaps and StatefulSets go last, since recreating them sets off further reconciles. A kind
+  # the operator starts applying belongs here and in owned-assert.yaml.
+  - id: delete-owned-resources
+    needs: [restart-hbase]
+    timeout: 20m
+    steps:
+      - manifests: owned-assert.yaml
+      - run: &settle >-
+          kubectl -n {{ namespace }} rollout status statefulset
+          -l app.kubernetes.io/instance=test-hbase && sleep 5
+      - delete:
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata: &owned
+            labels:
+              app.kubernetes.io/instance: test-hbase
+              app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+            ownerReferences:
+              - apiVersion: hbase.stackable.tech/v1alpha1
+                kind: HbaseCluster
+                name: test-hbase
+                controller: true
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: ServiceAccount, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: Service, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: v1, kind: ConfigMap, metadata: *owned}
+        recreated: 30s
+      - run: *settle
+      - delete: {apiVersion: apps/v1, kind: StatefulSet, metadata: *owned}
+        recreated: 30s
+      - manifests: running-assert.yaml
+
+  # The recreated StatefulSets brought new pods, so the region servers had to open the table again.
+  - id: read-row-after-sweep
+    needs: [delete-owned-resources]
+    timeout: 5m
+    steps:
+      - *read-row

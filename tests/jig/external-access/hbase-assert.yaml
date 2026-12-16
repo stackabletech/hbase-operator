@@ -1,0 +1,54 @@
+# The cluster is `Available`, every rolegroup is ready, and every pod's Listener has the NodePort
+# Service of its own class.
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"
+{%- for statefulset in [["master-external-unstable", 2], ["regionserver-external-unstable", 1], ["regionserver-external-stable", 1], ["restserver-external-unstable", 1], ["restserver-external-stable", 1]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ statefulset[0] }}
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: {{ statefulset[1] }}
+  replicas: {{ statefulset[1] }}
+{%- endfor %}
+{#- The masters' and region servers' Listeners come from ephemeral volumes, `<pod>-listener`; the
+    REST servers' from a PVC template, `listener-<pod>`. #}
+{%- for listener in [
+    ["test-hbase-master-external-unstable-0-listener", "unstable"],
+    ["test-hbase-master-external-unstable-1-listener", "unstable"],
+    ["test-hbase-regionserver-external-unstable-0-listener", "unstable"],
+    ["test-hbase-regionserver-external-stable-0-listener", "stable"],
+    ["listener-test-hbase-restserver-external-unstable-0", "unstable"],
+    ["listener-test-hbase-restserver-external-stable-0", "stable"],
+] %}
+---
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+  name: {{ listener[0] }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  className: test-external-{{ listener[1] }}-{{ namespace }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ listener[0] }}
+  annotations:
+    test.stackable.tech/listener-class: {{ listener[1] }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  type: NodePort
+{%- endfor %}

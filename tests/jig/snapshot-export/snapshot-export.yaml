@@ -1,0 +1,53 @@
+# A snapshot exported to S3 with the image's `export-snapshot-to-s3` can be imported into an HBase
+# that no longer has it, and restored with its data. The table is dropped and the snapshot deleted
+# before the import, so the restored row can only have come back through S3.
+dimensions:
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+
+tasks:
+  - id: install-garage
+    timeout: 10m
+    steps:
+      - manifests: garage.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: client
+    needs: [install-hbase]
+    timeout: 5m
+    vars:
+      hbase_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-hbase-master-default
+        field: spec.template.spec.containers[name=hbase].image
+    steps:
+      - manifests: snapshot-client.yaml
+
+  # `run:`, not retried: each step builds on the one before and cannot be repeated as it is.
+  - id: round-trip
+    needs: [client, install-garage]
+    timeout: 15m
+    steps:
+      - run: {program: snapshot.sh, pod: snapshot-client-0, args: [create]}
+      - run: {program: snapshot.sh, pod: snapshot-client-0, args: [export]}
+      - run: {program: snapshot.sh, pod: snapshot-client-0, args: [delete]}
+      - run: {program: snapshot.sh, pod: snapshot-client-0, args: [import]}
+      - run: {program: snapshot.sh, pod: snapshot-client-0, args: [restore]}

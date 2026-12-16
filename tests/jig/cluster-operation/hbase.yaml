@@ -1,0 +1,25 @@
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+{%- for role in ["masters", "regionServers", "restServers"] %}
+  {{ role }}:
+    config:
+      gracefulShutdownTimeout: 1m
+      listenerClass: external-unstable
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+{%- endfor %}

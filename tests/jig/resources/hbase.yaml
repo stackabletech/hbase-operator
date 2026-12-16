@@ -1,0 +1,119 @@
+# Three region server rolegroups, one per way of arriving at a resource setting. Two of them also
+# override the role's TEST_VAR.
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+  masters:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+  regionServers:
+    envOverrides:
+      TEST_VAR_FROM_ROLE: REGIONSERVER
+      TEST_VAR: REGIONSERVER
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      resources:
+        cpu:
+          min: 500m
+          max: "1"
+        memory:
+          limit: 1Gi
+    roleGroups:
+      resources-from-role:
+        replicas: 1
+      resources-from-role-group:
+        replicas: 1
+        envOverrides:
+          TEST_VAR: REGIONSERVER_RFRG
+        config:
+          resources:
+            cpu:
+              min: 600m
+              max: "2"
+            memory:
+              limit: 2Gi
+      # Overrides only cpu, so memory and with it the heap stay at the role's 1Gi.
+      resources-from-pod-overrides:
+        replicas: 1
+        envOverrides:
+          TEST_VAR: REGIONSERVER_RFPO
+        podOverrides:
+          spec:
+            containers:
+              - name: hbase
+                resources:
+                  requests:
+                    cpu: 700m
+                  limits:
+                    cpu: 2100m
+  restServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+{% for row in consts.statefulsets %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ row.name }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers:
+        - name: hbase
+          # `$jig/exact`, so a request or limit the operator adds shows up here.
+          resources:
+            requests:
+              $jig/exact: true
+              cpu: {{ row.cpu_min }}
+              memory: {{ row.memory }}
+            limits:
+              $jig/exact: true
+              cpu: "{{ row.cpu_max }}"
+              memory: {{ row.memory }}
+{%- if row.test_var is defined %}
+          env:
+            - name: TEST_VAR_FROM_ROLE
+              value: REGIONSERVER
+            - name: TEST_VAR
+              value: {{ row.test_var }}
+{%- endif %}
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# The heap the operator derives from the memory limit.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-{{ row.name }}
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  hbase-env.sh:
+    $jig/lines: ['export HBASE_HEAPSIZE="{{ row.heap }}m"']
+{% endfor %}

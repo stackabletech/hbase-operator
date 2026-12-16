@@ -1,0 +1,88 @@
+# Convention: snake_case for all keys, so Tera dot notation works (`dimensions.hbase_version`).
+
+consts:
+  testing_tools_image: oci.stackable.tech/sdp/testing-tools:0.3.0-stackable0.0.0-dev
+  # A released KDC tag rather than the moving `-stackable0.0.0-dev` one.
+  krb5_image_tag: 1.21.1-stackable26.7.0
+  opa_version: "1.20.2"
+  # The keytab of `stackable-secret-operator@<realm>`. kerberos-secretclass.yaml says how to make
+  # one.
+  secret_operator_keytabs:
+    CLUSTER.LOCAL: BQIAAABdAAEADUNMVVNURVIuTE9DQUwAGXN0YWNrYWJsZS1zZWNyZXQtb3BlcmF0b3IAAAABZAYWIgEAFAAgm8MCZ8B//XF1tH92GciD6/usWUNAmBTZnZQxLua2TkgAAAAB
+    PROD.MYCORP: BQIAAABbAAEAC1BST0QuTVlDT1JQABlzdGFja2FibGUtc2VjcmV0LW9wZXJhdG9yAAAAAWQZa0EBABQAIC/EnFNejq/K5lX6tX+B3/tkI13TCzkPB7d2ggCIEzE8AAAAAQ==
+
+dimensions:
+  # Keep in version order: `last` is positional, not semver. Phoenix ships only in the 2.x images.
+  hbase_version:
+    type: image
+    values: ["2.6.6", "2.6.7", "3.0.0"]
+    default: "3.0.0"
+
+  hadoop_version:
+    type: image
+    values: ["3.4.3", "3.5.0"]
+    default: "3.5.0"
+
+  zookeeper_version:
+    type: image
+    values: ["3.9.5", "3.9.6"]
+    default: "3.9.6"
+
+  listener_class:
+    values: ["cluster-internal", "external-unstable"]
+    default: "cluster-internal"
+
+  omid_version:
+    type: image
+    values: ["1.1.3"]
+    default: "1.1.3"
+
+  # `PROD.MYCORP` differs from the cluster domain.
+  kerberos_realm:
+    values: ["CLUSTER.LOCAL", "PROD.MYCORP"]
+    default: "CLUSTER.LOCAL"
+
+presets:
+  # Every HBase version and ListenerClass, everything else pinned to last.
+  nightly:
+    set:
+      hadoop_version: last
+      zookeeper_version: last
+      kerberos_realm: last
+  # The LTS stack, once per case whose claims depend on the product versions. The cases leave HDFS
+  # and ZooKeeper free so this preset and `nightly` decide which versions run.
+  lts:
+    cases: [smoke, kerberos, external-access, logging, omid, opa, profiling, shutdown, snapshot-export]
+    set:
+      hbase_version: "2.6.7"
+      hadoop_version: "3.4.3"
+      zookeeper_version: "3.9.6"
+    others: last
+  # The deprecated ZooKeeper, which HBase only talks to as a client. Smoke on everything else
+  # newest. Drop the preset and the value together once 3.9.5 leaves SDP.
+  zookeeper_deprecated:
+    cases: [smoke]
+    set:
+      zookeeper_version: "3.9.5"
+    others: last
+  smoke_latest:
+    cases:
+      - smoke
+    others: last
+  # No `openshift` preset: OpenShift is detected, so on an OpenShift cluster `nightly` is that run.
+
+namespace:
+  labels:
+    - name: pod-security.kubernetes.io/enforce
+      value: privileged
+      if: facts.cluster.openshift
+
+# As tests/release.yaml.
+operators:
+  commons: 0.0.0-dev
+  secret: 0.0.0-dev
+  listener: 0.0.0-dev
+  zookeeper: 0.0.0-dev
+  hdfs: 0.0.0-dev
+  hbase: 0.0.0-dev
+  opa: 0.0.0-dev

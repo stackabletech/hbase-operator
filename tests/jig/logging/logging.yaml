@@ -1,0 +1,58 @@
+# Every HBase role's log output reaches a Vector aggregator, per pod and container, for automatic
+# and custom log configuration. The rolegroup ConfigMap's `vector.yaml` is not compared: a wrong
+# source or endpoint stops events arriving, which `check-log-aggregation` sees.
+dimensions:
+  # Every version: the log files are written by the image's own log4j2.
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+
+tasks:
+  - id: install-vector-aggregator
+    timeout: 10m
+    steps:
+      - helm:
+          release: hbase-vector-aggregator
+          chart: vector
+          repo: https://helm.vector.dev
+          version: "0.58.0"
+          values: vector-aggregator-values.yaml
+      # `helm:` never waits, so this is the one deadline for the aggregator.
+      - manifests: vector-aggregator-assert.yaml
+
+  - id: log-config
+    steps:
+      - manifests: log-config.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-vector-aggregator, log-config, install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: check-log-aggregation
+    needs: [install-hbase, test-runner]
+    timeout: 5m
+    steps:
+      # Polled: a log line still has to be written, tailed, shipped and counted after the pods are
+      # ready.
+      - check:
+          program: test_log_aggregation.py
+          pod: test-runner-0

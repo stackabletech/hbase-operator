@@ -1,0 +1,119 @@
+# The S3 store the snapshot travels through: a single-node Garage serving plain HTTP, as the export
+# connects with `AWS_SSL_ENABLED=false`.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage
+data:
+  # https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/
+  garage.toml: |
+    metadata_dir = "/var/lib/garage/meta"
+    data_dir = "/var/lib/garage/data"
+    db_engine = "lmdb"
+
+    # Single node, no redundancy. Test data is disposable (emptyDir).
+    replication_factor = 1
+
+    # Throwaway value, this cluster is never joined by another node.
+    rpc_secret = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+    rpc_bind_addr = "[::]:3901"
+    rpc_public_addr = "127.0.0.1:3901"
+
+    [s3_api]
+    # Garage rejects a request signed for any other region, so this has to match
+    # `fs.s3a.endpoint.region` in snapshot.sh.
+    s3_region = "region-1"
+    api_bind_addr = "[::]:3900"
+
+    [admin]
+    api_bind_addr = "[::]:3903"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage
+spec:
+  selector:
+    app: garage
+  ports:
+    - name: s3
+      port: 3900
+      targetPort: s3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garage
+  labels:
+    app: garage
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: garage
+  template:
+    metadata:
+      labels:
+        app: garage
+    spec:
+      containers:
+        - name: garage
+          image: oci.stackable.tech/stackable/dxflrs/garage:v2.4.1
+          imagePullPolicy: IfNotPresent
+          # The image has no entrypoint. `--single-node` creates the cluster layout, and
+          # `--default-bucket` the bucket and access key from the GARAGE_DEFAULT_* variables.
+          command:
+            - /garage
+            - server
+            - --single-node
+            - --default-bucket
+          env:
+            - name: GARAGE_DEFAULT_BUCKET
+              value: hbase
+            # Garage requires the GK<24 hex> key id format and a 64 hex char secret. The same pair
+            # is in snapshot.sh.
+            - name: GARAGE_DEFAULT_ACCESS_KEY
+              value: GK31c0ffee31c0ffee31c0ffee
+            - name: GARAGE_DEFAULT_SECRET_KEY
+              value: deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+          ports:
+            - name: s3
+              containerPort: 3900
+            - name: rpc
+              containerPort: 3901
+            - name: admin
+              containerPort: 3903
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: admin
+          volumeMounts:
+            - name: config
+              mountPath: /etc/garage.toml
+              subPath: garage.toml
+            - name: data
+              mountPath: /var/lib/garage
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: config
+          configMap:
+            name: garage
+        - name: data
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garage
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1

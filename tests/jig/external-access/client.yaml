@@ -1,0 +1,46 @@
+# A client inside the cluster with nothing but the discovery ConfigMap. Its image is read from the
+# master StatefulSet, so `--image` reaches it too.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hbase-client
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hbase-client
+  template:
+    metadata:
+      labels:
+        app: hbase-client
+    spec:
+      containers:
+        - name: hbase
+          image: {{ vars.hbase_image }}
+          command: [sleep, infinity]
+          env:
+            - name: HBASE_CONF_DIR
+              value: /stackable/conf/hbase
+          volumeMounts:
+            - name: hbase-discovery
+              mountPath: /stackable/conf/hbase
+          resources:
+            requests:
+              memory: 1Gi
+              cpu: 200m
+            limits:
+              memory: 1Gi
+              cpu: "1"
+      volumes:
+        - name: hbase-discovery
+          configMap:
+            name: test-hbase
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hbase-client
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1

@@ -1,0 +1,50 @@
+# The REST server rolegroup's objects. Its Services are `-headless` and `-metrics`: a Service
+# without suffix is a name the operator never creates, so its absence would prove nothing. The
+# PodDisruptionBudget is per role, so it goes with the role.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-restserver-default
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-hbase-restserver-default-0
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-restserver-default
+  labels:
+    jig.stackable.tech/assertion: absent
+{%- for suffix in ["headless", "metrics"] %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-restserver-default-{{ suffix }}
+  labels:
+    jig.stackable.tech/assertion: absent
+{%- endfor %}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-hbase-restserver
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+# The rest of the cluster is left alone.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-regionserver-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
