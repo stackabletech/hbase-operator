@@ -4,12 +4,12 @@ use snafu::{ResultExt, Snafu};
 use stackable_operator::{
     client::Client,
     k8s_openapi::api::apps::v1::StatefulSet,
-    kube::{core::DeserializeGuard, runtime::reflector::Lookup},
+    kube::core::DeserializeGuard,
     status::condition::{
-        ClusterConditionStatus, compute_conditions, operations::ClusterOperationsConditionBuilder,
+        compute_conditions, operations::ClusterOperationsConditionBuilder,
         statefulset::StatefulSetConditionBuilder,
     },
-    v2::{cluster_resources::list_deployed_cluster_resources, cluster_status},
+    v2::cluster_status,
 };
 use strum::{EnumDiscriminants, IntoStaticStr};
 
@@ -47,8 +47,15 @@ pub async fn update_status_after_error(
     client: &Client,
     hbase: &DeserializeGuard<v1alpha1::HbaseCluster>,
 ) {
-    let stateful_sets = list_deployed_stateful_sets(client, hbase).await;
-    let ss_cond_builder = build_stateful_set_condition_builder(stateful_sets);
+    let stateful_sets = cluster_status::list_deployed_workloads::<StatefulSet>(
+        client,
+        &PRODUCT_NAME,
+        &OPERATOR_NAME,
+        &CONTROLLER_NAME,
+        hbase,
+    )
+    .await;
+    let ss_cond_builder = StatefulSetConditionBuilder::from_stateful_sets(stateful_sets);
 
     cluster_status::update_status_after_error(
         client,
@@ -81,38 +88,12 @@ pub async fn update_status(
     Ok(())
 }
 
-/// Lists the deployed StatefulSets of the cluster, or returns `None` if they could not be listed.
-async fn list_deployed_stateful_sets(
-    client: &Client,
-    hbase: &impl Lookup,
-) -> Option<Vec<StatefulSet>> {
-    let deployed = list_deployed_cluster_resources::<StatefulSet>(
-        client,
-        &PRODUCT_NAME,
-        &OPERATOR_NAME,
-        &CONTROLLER_NAME,
-        hbase,
-    )
-    .await;
-
-    match deployed {
-        Ok(stateful_sets) => Some(stateful_sets),
-        // The status should still be updated, so the error is only logged.
-        Err(error) => {
-            tracing::warn!(
-                error = &error as &dyn std::error::Error,
-                "Failed to list the deployed StatefulSets"
-            );
-            None
-        }
-    }
-}
-
 fn build_status(
     hbase: &v1alpha1::HbaseCluster,
     stateful_sets: Vec<StatefulSet>,
 ) -> HbaseClusterStatus {
-    let ss_cond_builder = build_stateful_set_condition_builder(Some(stateful_sets));
+    // HBase consists only of StatefulSets.
+    let ss_cond_builder = StatefulSetConditionBuilder::from_stateful_sets(Some(stateful_sets));
 
     let cluster_operation_cond_builder =
         ClusterOperationsConditionBuilder::new(&hbase.spec.cluster_operation);
@@ -135,30 +116,11 @@ fn build_status(
     }
 }
 
-/// `stateful_sets` is `None` if they could not be listed.
-fn build_stateful_set_condition_builder(
-    stateful_sets: Option<Vec<StatefulSet>>,
-) -> StatefulSetConditionBuilder {
-    let mut ss_cond_builder = StatefulSetConditionBuilder::default();
-    match stateful_sets {
-        Some(stateful_sets) => {
-            // HBase consists only of StatefulSets, so it is not available without them.
-            ss_cond_builder.set_availability_if_empty(ClusterConditionStatus::False);
-            for stateful_set in stateful_sets {
-                ss_cond_builder.add(stateful_set);
-            }
-        }
-        None => ss_cond_builder.set_availability_if_empty(ClusterConditionStatus::Unknown),
-    }
-
-    ss_cond_builder
-}
-
 #[cfg(test)]
 mod tests {
     use stackable_operator::{
         k8s_openapi::api::apps::v1::{StatefulSetSpec, StatefulSetStatus},
-        status::condition::{ClusterCondition, ClusterConditionType},
+        status::condition::{ClusterCondition, ClusterConditionStatus, ClusterConditionType},
     };
 
     use super::*;
