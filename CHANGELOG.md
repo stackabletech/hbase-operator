@@ -2,7 +2,118 @@
 
 ## [Unreleased]
 
+### Added
+
+- Add the `config.containerdebug` field to roles and role groups ([#839]).
+
+### Changed
+
+- Bump `stackable-operator` to 0.124.0 ([#840]).
+- All containers the operator creates now set `allowPrivilegeEscalation: false` and drop all
+  capabilities, so product Pods meet the `restricted` Pod Security Standard ([#840]).
+
+### Fixed
+
+- Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
+  the operator into an endless reconciliation loop ([#840]).
+- An `HbaseCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
+  crashes the operator. Resolving the product image panicked when it truncated the version label
+  at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
+  stopped the reconciliation of every HBase cluster until the object was deleted. The object
+  is now rejected with a reconciliation error ([#840]).
+
+[#839]: https://github.com/stackabletech/hbase-operator/pull/839
+[#840]: https://github.com/stackabletech/hbase-operator/pull/840
+
 ## [26.7.1] - 2026-12-16
+
+This release only contains dependency updates.
+
+## [26.11.0] - 2026-11-20
+
+## [26.11.0-rc1] - 2026-11-19
+
+### Added
+
+- Support floating tags for product images via the new `spec.image.stackableVersionPolicy` field
+  ([#809]).
+- Add `/ready` endpoint to the operator Deployment, which reports the CRD installation status ([#812]).
+- Add support for 2.6.7 and 3.0.0 (experimental)  ([#815]).
+- Masters and region servers now have a default affinity to the OPA Pods when OPA authorization is configured ([#816]).
+- The logs of the `containerdebug` process are now collected by the Vector agent and forwarded to
+  the Vector aggregator ([#832]).
+
+### Changed
+
+- BREAKING: `spec.image.stackableVersion` must now be a full, valid semver version, e.g. `26.7.1`.
+  Abbreviated values such as `26.7` are no longer accepted ([#809]).
+- BREAKING: `spec.image.pullPolicy` now defaults to `IfNotPresent` for non-floating tags instead of
+  always defaulting to `Always` ([#809]).
+- Internal operator refactoring: introduce a build() step in the reconciler that
+  assembles all relevant Kubernetes resources before anything is applied ([#776]).
+- The RBAC ServiceAccount and RoleBinding are now built with the operator-rs `v2::rbac`
+  functions and carry the full set of recommended labels ([#782]).
+- Bump stackable-operator to 0.121.0 ([#786], [#799], [#809], [#812], [#824]).
+- The reconciler now applies resources and derives the cluster status in discrete
+  apply and update_status steps ([#787]).
+- All product containers now run with `securityContext.runAsNonRoot` set to `true` to improve security ([#792]).
+- BREAKING: Remove the `app.kubernetes.io/component` and `app.kubernetes.io/role-group` labels
+  from the resources they don't apply to (previously set to `none` or a placeholder value).
+  StatefulSets created by older operator versions cannot be updated in place: after the
+  operator upgrade, delete each StatefulSet so that the operator immediately recreates it with
+  the new labels ([#799]).
+- Environment variable overrides (`envOverrides`) are now applied after all environment
+  variables set by the operator ([#799]).
+- Make operations infallible where dependent on static inputs ([#803]).
+- Support Vector 0.58.0 ([#821], [#825]).
+- test: Update OPA to 1.20.2 in integration tests ([#823]).
+- All pods now set `securityContext.seccompProfile.type` to `RuntimeDefault` ([#824]).
+- Replace the unmaintained `serde_yaml` with `yaml_serde` ([#824]).
+- Internal operator refactoring: build each role group through per-role modules (masters,
+  region servers, rest servers) and a shared role group builder, with each role's configuration
+  held in typed fields of the validated cluster ([#827]).
+- Variable names in `configOverrides` for `hbase-env.sh` are now validated (non-empty, printable
+  ASCII, no `=`); an invalid name is rejected when the HbaseCluster is validated instead of
+  producing a broken `hbase-env.sh` ([#827]).
+- The operator Deployment runs with a restricted security context and a read-only root filesystem, so it can be deployed into namespaces that enforce the `restricted` Pod Security Standard ([#829]).
+
+### Fixed
+
+- Fix a longstanding problem of including empty `categories`, `shortNames` and `additionalPrinterColumns` in the CRDs,
+  which could cause problems with GitOps tools (e.g. ArgoCD) reporting a diff in the custom resources.
+  See [our internal issue](https://github.com/stackabletech/hdfs-operator/issues/626) and [the fix](https://github.com/kube-rs/kube/pull/2042) for details ([#792]).
+- BREAKING: The app.kubernetes.io/managed-by label value changed from hbase.stackable.com_hbasecluster to
+  hbase.stackable.tech_hbasecluster, aligning with all other operators ([#795]).
+- The operator now watches all resources that it creates and early-exits the reconcile action when the
+  cluster is marked for deletion ([#797]).
+- BREAKING: The rest-server listener PVC template now carries the recommended labels without the
+  version label, so that the labels stay stable across upgrades.
+  Existing rest-server StatefulSets must be deleted once before the new operator can reconcile them ([#799]).
+- The `containerdebug` process writes its log file again. The operator set
+  `CONTAINERDEBUG_LOG_DIRECTORY`, which containerdebug stopped reading in its version 0.2.0 when it
+  moved to `stackable-telemetry`; the directory is now set via `FILE_LOG_DIRECTORY`. The file is
+  rotated hourly and at most two files are kept, because rotation is opt-in ([#832]).
+
+[#776]: https://github.com/stackabletech/hbase-operator/pull/776
+[#782]: https://github.com/stackabletech/hbase-operator/pull/782
+[#786]: https://github.com/stackabletech/hbase-operator/pull/786
+[#787]: https://github.com/stackabletech/hbase-operator/pull/787
+[#792]: https://github.com/stackabletech/hbase-operator/pull/792
+[#795]: https://github.com/stackabletech/hbase-operator/pull/795
+[#797]: https://github.com/stackabletech/hbase-operator/pull/797
+[#799]: https://github.com/stackabletech/hbase-operator/pull/799
+[#803]: https://github.com/stackabletech/hbase-operator/pull/803
+[#809]: https://github.com/stackabletech/hbase-operator/pull/809
+[#812]: https://github.com/stackabletech/hbase-operator/pull/812
+[#815]: https://github.com/stackabletech/hbase-operator/pull/815
+[#816]: https://github.com/stackabletech/hbase-operator/pull/816
+[#821]: https://github.com/stackabletech/hbase-operator/pull/821
+[#823]: https://github.com/stackabletech/hbase-operator/pull/823
+[#824]: https://github.com/stackabletech/hbase-operator/pull/824
+[#825]: https://github.com/stackabletech/hbase-operator/pull/825
+[#827]: https://github.com/stackabletech/hbase-operator/pull/827
+[#829]: https://github.com/stackabletech/hbase-operator/pull/829
+[#832]: https://github.com/stackabletech/hbase-operator/pull/832
 
 ## [26.7.0] - 2026-07-21
 
