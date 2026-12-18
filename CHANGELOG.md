@@ -5,6 +5,12 @@
 ### Added
 
 - Add the `config.containerdebug` field to roles and role groups ([#839]).
+- Add `status.observedGeneration` to the status of the HbaseCluster. It is the
+  `metadata.generation` which was last reconciled successfully. If it is lower than the current
+  one, then the current spec is not applied ([#847]).
+- Add `status.reconciledByOperatorVersion` to the status of the HbaseCluster. It is the version of
+  the operator which last reconciled the cluster successfully, so it shows whether the cluster
+  was reconciled after an operator upgrade ([#847]).
 
 ### Changed
 
@@ -21,9 +27,14 @@
   at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
   stopped the reconciliation of every HBase cluster until the object was deleted. The object
   is now rejected with a reconciliation error ([#840]).
+- Update the conditions of the HbaseCluster if the reconciliation failed. Before, they kept
+  showing the state of the last successful reconciliation, e.g. `Available=True` or
+  `ReconciliationPaused=True`. The error itself is not part of the status, it is only published
+  as an Event ([#847]).
 
 [#839]: https://github.com/stackabletech/hbase-operator/pull/839
 [#840]: https://github.com/stackabletech/hbase-operator/pull/840
+[#847]: https://github.com/stackabletech/hbase-operator/pull/847
 
 ## [26.7.1] - 2026-12-16
 
