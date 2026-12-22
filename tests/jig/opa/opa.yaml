@@ -1,0 +1,108 @@
+# HBase with Kerberos asks OPA about every request and does what the policy in opa-cluster.yaml
+# says: admin may do anything, developer and public only inside their own namespace, and
+# readonlyuser may read every namespace and write nothing. The REST server refuses a request
+# without credentials.
+#
+# - An allowed claim passes only when every command in it succeeded: the HBase shell prints `Took `
+#   after a failed command too, so counting those lines would pass with every command refused.
+# - In `public`, developer is refused a `create` and not a scan: a refused scan crashes the shell.
+# - Every HBase version: 2.6.x ships the OPA authorizer 0.3.0, 3.0.0 the authorizer 1.0.0.
+dimensions:
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+  - kerberos_realm
+
+consts:
+  kerberos_users: [admin, developer, public, readonlyuser]
+
+tasks:
+  - id: install-kdc
+    timeout: 5m
+    steps:
+      - manifests: ../krb5-kdc.yaml
+      - manifests: ../kerberos-secretclass.yaml
+
+  - id: install-opa
+    timeout: 5m
+    steps:
+      - manifests: opa-cluster.yaml
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-kdc, install-opa, install-zookeeper]
+    timeout: 15m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: client
+    needs: [install-hbase]
+    timeout: 5m
+    vars:
+      hbase_image:
+        apiVersion: apps/v1
+        kind: StatefulSet
+        name: test-hbase-master-default
+        field: spec.template.spec.containers[name=hbase].image
+    steps:
+      - manifests: ../kerberos-client.yaml
+
+  # In this order, since each claim builds on the tables the ones before created.
+  - id: check-access
+    needs: [client]
+    timeout: 15m
+    steps:
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, create-namespaces]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, own-table]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [public, own-table]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [readonlyuser, read-all]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, get-delete-append]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, exists-incr-describe]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, list-own]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, table-ddl-snapshots]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, namespace-and-cluster-admin]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [readonlyuser, get-exists]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, put-public]}
+        rejected: OPA denied the request
+        control: {args: [public, put-public]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [readonlyuser, put]}
+        rejected: OPA denied the request
+        control: {args: [developer, put]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, describe-public]}
+        rejected: OPA denied the request
+        control: {args: [public, describe-public]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [developer, create-public]}
+        rejected: OPA denied the request
+        control: {args: [public, create-public]}
+      - run: {program: hbase_as.sh, pod: access-hbase-0, args: [admin, refused-writes-absent]}
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  # The host is fully qualified: Jetty 12 (HBase 3.x) answers 400 to a host the server certificate
+  # does not name, and it names only fully qualified ones. From test-runner, which needs no
+  # credentials.
+  - id: check-rest-unauthenticated
+    needs: [client, test-runner]
+    timeout: 2m
+    steps:
+      - check:
+          http: https://test-hbase-restserver-default-headless.{{ namespace }}.svc.cluster.local:8080/
+          pod: test-runner-0
+          insecure: true
+          response:
+            status: 401
+            headers: {www-authenticate: {$jig/regex: '(?i)negotiate.*'}}

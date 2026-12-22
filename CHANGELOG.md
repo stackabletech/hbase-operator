@@ -25,6 +25,10 @@
 [#839]: https://github.com/stackabletech/hbase-operator/pull/839
 [#840]: https://github.com/stackabletech/hbase-operator/pull/840
 
+## [26.7.1] - 2026-12-16
+
+This release only contains dependency updates.
+
 ## [26.11.0] - 2026-11-20
 
 ## [26.11.0-rc1] - 2026-11-19

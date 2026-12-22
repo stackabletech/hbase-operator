@@ -1,0 +1,74 @@
+{#- Only the derived values nothing else in the case reads back. A wrong port or address elsewhere
+    breaks the cluster, which `check-cluster` and `check-round-trip` see. -#}
+{%- set with_phoenix = dimensions.hbase_version.version | split(pat=".") | first == "2" %}
+{%- set bootstrap_servers = "test-hbase-master-default-0.test-hbase-master-default-headless." ~ namespace ~ ".svc.cluster.local:16000,test-hbase-master-default-1.test-hbase-master-default-headless." ~ namespace ~ ".svc.cluster.local:16000" %}
+{%- for rolegroup in [
+    {"role": "master", "opts": "HBASE_MASTER_OPTS", "dns_ttl": 5},
+    {"role": "regionserver", "opts": "HBASE_REGIONSERVER_OPTS", "dns_ttl": 10},
+    {"role": "restserver", "opts": "HBASE_REST_OPTS", "dns_ttl": 30},
+] %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-{{ rolegroup.role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+  ownerReferences:
+    - apiVersion: hbase.stackable.tech/v1alpha1
+      controller: true
+      kind: HbaseCluster
+      name: test-hbase
+data:
+  {#- The heap is 80% of the memory limit, so the REST servers' 819m shows their 1Gi arrived. The
+      JVM reads security.properties only through this option, so it is what makes the DNS cache
+      TTLs below take effect. #}
+  hbase-env.sh:
+    $jig/lines:
+      - export HBASE_HEAPSIZE="819m"
+      - export {{ rolegroup.opts }}="-Djava.security.properties=/stackable/conf/security.properties"
+  hbase-site.xml:
+    $jig/xml:
+      configuration:
+        property[name=hbase.client.bootstrap.servers]:
+          value: "{{ bootstrap_servers }}"
+        property[name=zookeeper.znode.parent]:
+          value: "{{ vars.chroot }}/hbase"
+{%- if with_phoenix %}
+        property[name=phoenix.log.saltBuckets]:
+          value: "2"
+        property[name=hbase.regionserver.wal.codec]:
+          value: org.apache.hadoop.hbase.regionserver.wal.IndexedWALEditCodec
+{%- endif %}
+  log4j2.properties:
+    $jig/lines:
+      - appender.FILE.fileName = /stackable/log/hbase/hbase.log4j2.xml
+  security.properties:
+    $jig/lines:
+      - networkaddress.cache.negative.ttl=0
+      - networkaddress.cache.ttl={{ rolegroup.dns_ttl }}
+{%- endfor %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase
+  labels:
+    jig.stackable.tech/assertion: match
+  ownerReferences:
+    - apiVersion: hbase.stackable.tech/v1alpha1
+      controller: true
+      kind: HbaseCluster
+      name: test-hbase
+data:
+  hbase-site.xml:
+    $jig/xml:
+      configuration:
+        property[name=hbase.client.bootstrap.servers]:
+          value: "{{ bootstrap_servers }}"
+        property[name=hbase.zookeeper.property.clientPort]:
+          value: "2282"
+        property[name=hbase.zookeeper.quorum]:
+          value: test-zk-server.{{ namespace }}.svc.cluster.local:2282
+        property[name=zookeeper.znode.parent]:
+          value: "{{ vars.chroot }}/hbase"

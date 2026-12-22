@@ -1,0 +1,21 @@
+{%- for role in ["master", "regionserver", "restserver"] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  replicas: 0
+{%- endfor %}
+---
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Stopped]:
+    status: "True"

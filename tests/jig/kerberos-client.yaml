@@ -1,0 +1,102 @@
+# One long-lived client with the keytabs of the case's `kerberos_users`. Its image is read from the
+# master StatefulSet, so `--image` reaches it too.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: access-hbase
+{%- if facts.cluster.openshift %}
+---
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: access-hbase-scc
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames: ["privileged"]
+    verbs: ["use"]
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: access-hbase-scc
+subjects:
+  - kind: ServiceAccount
+    name: access-hbase
+roleRef:
+  kind: Role
+  name: access-hbase-scc
+  apiGroup: rbac.authorization.k8s.io
+{%- endif %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: access-hbase
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: access-hbase
+  template:
+    metadata:
+      labels:
+        app: access-hbase
+    spec:
+      serviceAccountName: access-hbase
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: hbase
+          image: {{ vars.hbase_image }}
+          command: [sleep, infinity]
+          env:
+            - name: HBASE_CONF_DIR
+              value: /stackable/conf/hbase
+            - name: HADOOP_CONF_DIR
+              value: /stackable/conf/hbase
+            - name: KRB5_CONFIG
+              value: /stackable/kerberos/krb5.conf
+            - name: HBASE_OPTS
+              value: -Djava.security.krb5.conf=/stackable/kerberos/krb5.conf
+          volumeMounts:
+            - name: hbase-config
+              mountPath: /stackable/conf/hbase_mount
+            - name: hdfs-config
+              mountPath: /stackable/conf/hdfs_mount
+            - name: config
+              mountPath: /stackable/conf/hbase
+            - name: kerberos
+              mountPath: /stackable/kerberos
+      volumes:
+        - name: hbase-config
+          configMap:
+            name: test-hbase
+        - name: hdfs-config
+          configMap:
+            name: test-hdfs
+        - name: config
+          emptyDir: {}
+        - name: kerberos
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  secrets.stackable.tech/class: kerberos-{{ namespace }}
+                  secrets.stackable.tech/scope: service=access-hbase
+                  secrets.stackable.tech/kerberos.service.names: {{ consts.kerberos_users | join(sep=",") }}
+              spec:
+                storageClassName: secrets.stackable.tech
+                accessModes: [ReadWriteOnce]
+                resources:
+                  requests:
+                    storage: "1"
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: access-hbase
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1

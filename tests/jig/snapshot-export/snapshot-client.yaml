@@ -1,0 +1,84 @@
+# A long-lived HBase client with the master's image. Its configuration is the master rolegroup's:
+# the export reads the snapshot from `hbase.rootdir`, which the discovery ConfigMap does not carry.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: snapshot-client
+{%- if facts.cluster.openshift %}
+---
+kind: Role
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: use-privileged-scc
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames: ["privileged"]
+    verbs: ["use"]
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: use-privileged-scc
+subjects:
+  - kind: ServiceAccount
+    name: snapshot-client
+roleRef:
+  kind: Role
+  name: use-privileged-scc
+  apiGroup: rbac.authorization.k8s.io
+{%- endif %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: snapshot-client
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: snapshot-client
+  template:
+    metadata:
+      labels:
+        app: snapshot-client
+    spec:
+      serviceAccountName: snapshot-client
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: hbase
+          image: {{ vars.hbase_image }}
+          command: [sleep, infinity]
+          env:
+            - name: HBASE_CONF_DIR
+              value: /stackable/conf
+            - name: HADOOP_CONF_DIR
+              value: /stackable/conf
+          volumeMounts:
+            - name: config
+              mountPath: /stackable/conf
+            # `export-snapshot-to-s3` links its jars into `libjars` under the working directory and
+            # logs an error when the directory is missing.
+            - name: libjars
+              mountPath: /stackable/test/libjars
+      volumes:
+        - name: libjars
+          emptyDir:
+            sizeLimit: 10Mi
+        - name: config
+          projected:
+            sources:
+              - configMap:
+                  name: test-hbase-master-default
+              - configMap:
+                  name: test-hdfs
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: snapshot-client
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1

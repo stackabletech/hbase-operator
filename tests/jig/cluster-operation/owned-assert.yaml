@@ -1,0 +1,32 @@
+# Every object the delete-owned-resources sweep has to reach. Asserted first because a `delete:`
+# step only fails when it matches nothing, so an object that lost its labels or owner would slip by.
+# The per-pod Listeners are owned by their PersistentVolumes, so the sweep leaves them alone.
+{%- set owned = [
+    {"apiVersion": "apps/v1", "kind": "StatefulSet", "names": ["test-hbase-master-default", "test-hbase-regionserver-default", "test-hbase-restserver-default"]},
+    {"apiVersion": "v1", "kind": "ServiceAccount", "names": ["test-hbase-serviceaccount"]},
+    {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "names": ["test-hbase-rolebinding"]},
+    {"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "names": ["test-hbase-master", "test-hbase-regionserver", "test-hbase-restserver"]},
+    {"apiVersion": "v1", "kind": "ConfigMap", "names": ["test-hbase", "test-hbase-master-default", "test-hbase-regionserver-default", "test-hbase-restserver-default"]},
+    {"apiVersion": "v1", "kind": "Service", "names": [
+        "test-hbase-master-default-headless", "test-hbase-master-default-metrics",
+        "test-hbase-regionserver-default-headless", "test-hbase-regionserver-default-metrics",
+        "test-hbase-restserver-default-headless", "test-hbase-restserver-default-metrics"]},
+] %}
+{%- for group in owned %}
+{%- for name in group.names %}
+---
+apiVersion: {{ group.apiVersion }}
+kind: {{ group.kind }}
+metadata:
+  name: {{ name }}
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+  ownerReferences:
+    - apiVersion: hbase.stackable.tech/v1alpha1
+      controller: true
+      kind: HbaseCluster
+      name: test-hbase
+{%- endfor %}
+{%- endfor %}

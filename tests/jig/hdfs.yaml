@@ -1,0 +1,37 @@
+# The HDFS holding `hbase.rootdir` for every case but `smoke`, which also sets its ListenerClass,
+# and `kerberos` and `opa`, which add Kerberos. Each of those has its own hdfs.yaml.
+apiVersion: hdfs.stackable.tech/v1alpha1
+kind: HdfsCluster
+metadata:
+  name: test-hdfs
+spec:
+  image:
+    productVersion: "{{ dimensions.hadoop_version.version }}"
+{%- if dimensions.hadoop_version.custom_image %}
+    custom: "{{ dimensions.hadoop_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    zookeeperConfigMapName: test-znode
+{%- for role in [["nameNodes", 2], ["dataNodes", 1], ["journalNodes", 1]] %}
+  {{ role[0] }}:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: {{ role[1] }}
+{%- endfor %}
+{%- for statefulset in [["test-hdfs-namenode-default", 2], ["test-hdfs-journalnode-default", 1], ["test-hdfs-datanode-default", 1]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ statefulset[0] }}
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: {{ statefulset[1] }}
+  replicas: {{ statefulset[1] }}
+{%- endfor %}

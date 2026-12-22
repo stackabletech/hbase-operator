@@ -1,0 +1,83 @@
+# Removing a role, or replacing a rolegroup, removes everything the operator created for it and
+# leaves the rest alone. After each change the active master lists exactly the region servers left.
+dimensions:
+  # Newest only: this tests the operator's role and rolegroup lifecycle, not HBase.
+  - hbase_version: last
+  - hadoop_version: last
+  - zookeeper_version: last
+
+tasks:
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: remove-restserver
+    needs: [install-hbase, test-runner]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            restServers: null
+      - manifests: restserver-gone.yaml
+      # Live region servers are `<host>,<port>,<start code>` under the pod's Listener Service, joined
+      # by `;`. A shut down one stays in the master's dead list, so that list says nothing here.
+      - check:
+          http: &master-server http://test-hbase-master-default-0.test-hbase-master-default-headless.{{ namespace }}.svc.cluster.local:16010/jmx?qry=Hadoop:service=HBase,name=Master,sub=Server
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/json:
+                beans:
+                  - tag.isActiveMaster: "true"
+                    tag.liveRegionServers: {$jig/regex: 'test-hbase-regionserver-default-0-listener\.[^,;]*,[0-9]+,[0-9]+;?'}
+
+  - id: replace-regionserver-rolegroup
+    needs: [remove-restserver]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            regionServers:
+              roleGroups:
+                default: null
+                newrolegroup:
+                  replicas: 1
+      - manifests: default-replaced.yaml
+      - check:
+          http: *master-server
+          pod: test-runner-0
+          response:
+            status: 200
+            body:
+              $jig/json:
+                beans:
+                  - tag.isActiveMaster: "true"
+                    tag.liveRegionServers: {$jig/regex: 'test-hbase-regionserver-newrolegroup-0-listener\.[^,;]*,[0-9]+,[0-9]+;?'}

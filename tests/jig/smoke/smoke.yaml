@@ -1,0 +1,116 @@
+# Two masters, two region servers and two REST servers on an HDFS with two namenodes and a shared
+# ZooKeeper serve reads, writes, metrics, Phoenix (2.x only) and HBCK2. Role and rolegroup
+# `envOverrides` both reach the pods; nothing in HBase reads them, so the pod spec is the claim.
+#
+# The Vector agent is off: `logging` covers it. No step deletes pods under the cluster, because it
+# does not survive that (stackabletech/hbase-operator#404).
+dimensions:
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+  - listener_class
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+      - manifests: hbase-assert.yaml
+      - manifests: env-assert.yaml
+
+  # The rolegroup ConfigMaps name the znode, which the ZooKeeper operator generates per install.
+  - id: check-config
+    needs: [install-hbase]
+    timeout: 2m
+    vars:
+      chroot: {apiVersion: v1, kind: ConfigMap, name: test-znode, field: data.ZOOKEEPER_CHROOT}
+    steps:
+      - manifests: config-assert.yaml
+
+  - id: check-containerdebug
+    needs: [install-hbase]
+    timeout: 2m
+    steps:
+      - check: |
+          kubectl exec -n {{ namespace }} --container hbase test-hbase-master-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+          kubectl exec -n {{ namespace }} --container hbase test-hbase-regionserver-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+          kubectl exec -n {{ namespace }} --container hbase test-hbase-restserver-default-0 -- cat /stackable/log/containerdebug-state.json | jq --exit-status '"valid JSON"'
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  # HBase's own view of the cluster: the version, the master election, every region server live.
+  - id: check-cluster
+    needs: [install-hbase, test-runner]
+    timeout: 3m
+    steps:
+      - check:
+          program: hbase_check.py
+          pod: test-runner-0
+          args: [cluster, "{{ namespace }}", "{{ dimensions.hbase_version.version }}"]
+
+  # Rows written through one REST server and read back through the other, once per codec.
+  - id: check-round-trip
+    needs: [check-cluster]
+    timeout: 5m
+    steps:
+      - check:
+          program: hbase_check.py
+          pod: test-runner-0
+          args: [round-trip, "{{ namespace }}"]
+
+  - id: check-metrics
+    needs: [check-round-trip]
+    timeout: 2m
+    steps:
+      # One metric per role, at the start of a line, so a `# HELP` line alone does not pass.
+      - check:
+          http: http://test-hbase-master-default-headless:16010/prometheus
+          pod: test-runner-0
+          response: {status: 200, body: {$jig/regex: '(?ms).*^master_queue_size.*'}}
+      - check:
+          http: http://test-hbase-regionserver-default-headless:16030/prometheus
+          pod: test-runner-0
+          response: {status: 200, body: {$jig/regex: '(?ms).*^region_server_queue_size.*'}}
+      - check:
+          http: http://test-hbase-restserver-default-headless:8085/prometheus
+          pod: test-runner-0
+          response: {status: 200, body: {$jig/regex: '(?ms).*^ugi_metrics_get_groups_num_ops.*'}}
+
+  - id: check-phoenix
+    needs: [check-round-trip]
+    if: dimensions.hbase_version.version | split(pat=".") | first == "2"
+    timeout: 8m
+    steps:
+      - check:
+          program: test_phoenix.sh
+          pod: test-hbase-restserver-default-0
+          container: hbase
+
+  # HBCK2 starts and reaches the master. That the repair it asks for did anything is not observable
+  # on a healthy cluster.
+  - id: check-hbck
+    needs: [check-round-trip]
+    timeout: 8m
+    steps:
+      - check: kubectl exec -n {{ namespace }} --container hbase test-hbase-restserver-default-0 -- hbck2 recoverUnknown

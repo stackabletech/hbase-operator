@@ -1,0 +1,330 @@
+{#- What the operator derives from the HbaseCluster. A missing or loosened probe lets a pod go ready
+    before HBase listens, which `readyReplicas` would not notice. Container scripts and ConfigMap
+    volumes are left out: when one is wrong the pod does not become ready. -#}
+{%- set roles = [
+    {"role": "master", "port_name": "master", "port": 16000, "ui": 16010, "cpu_min": "250m", "cpu_max": "1"},
+    {"role": "regionserver", "port_name": "regionserver", "port": 16020, "ui": 16030, "cpu_min": "250m", "cpu_max": "1"},
+    {"role": "restserver", "port_name": "rest-http", "port": 8080, "ui": 8085, "cpu_min": "100m", "cpu_max": "400m"},
+] %}
+{%- for r in roles %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-{{ r.role }}-default-headless
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: {{ r.role }}
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+    app.kubernetes.io/name: hbase
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: {{ r.port_name }}
+      port: {{ r.port }}
+      protocol: TCP
+      targetPort: {{ r.port }}
+    - name: ui-http
+      port: {{ r.ui }}
+      protocol: TCP
+      targetPort: {{ r.ui }}
+  selector:
+    app.kubernetes.io/component: {{ r.role }}
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/name: hbase
+    app.kubernetes.io/role-group: default
+---
+# What a Prometheus scrape config reads; `check-metrics` scrapes the pods directly.
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-{{ r.role }}-default-metrics
+  annotations:
+    prometheus.io/path: /prometheus
+    prometheus.io/port: "{{ r.ui }}"
+    prometheus.io/scheme: http
+    prometheus.io/scrape: "true"
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: {{ r.role }}
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+    app.kubernetes.io/name: hbase
+    app.kubernetes.io/role-group: default
+    prometheus.io/scrape: "true"
+    stackable.tech/vendor: Stackable
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: metrics
+      port: {{ r.ui }}
+      protocol: TCP
+      targetPort: {{ r.ui }}
+  selector:
+    app.kubernetes.io/component: {{ r.role }}
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/name: hbase
+    app.kubernetes.io/role-group: default
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ r.role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: {{ r.role }}
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+    app.kubernetes.io/name: hbase
+    app.kubernetes.io/role-group: default
+    restarter.stackable.tech/enabled: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: hbase.stackable.tech/v1alpha1
+      controller: true
+      kind: HbaseCluster
+      name: test-hbase
+spec:
+  replicas: 2
+  podManagementPolicy: Parallel
+  serviceName: test-hbase-{{ r.role }}-default-headless
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: {{ r.role }}
+      app.kubernetes.io/instance: test-hbase
+      app.kubernetes.io/name: hbase
+      app.kubernetes.io/role-group: default
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: {{ r.role }}
+        app.kubernetes.io/instance: test-hbase
+        app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+        app.kubernetes.io/name: hbase
+        app.kubernetes.io/role-group: default
+        stackable.tech/vendor: Stackable
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+      serviceAccountName: test-hbase-serviceaccount
+      # The HbaseCluster's gracefulShutdownTimeout.
+      terminationGracePeriodSeconds: 60
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 20
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/instance: test-hbase
+                    app.kubernetes.io/name: hbase
+                topologyKey: kubernetes.io/hostname
+{%- if r.role == "regionserver" %}
+            # Next to a datanode, so reads are local.
+            - weight: 50
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: datanode
+                    app.kubernetes.io/instance: test-hdfs
+                    app.kubernetes.io/name: hdfs
+                topologyKey: kubernetes.io/hostname
+{%- endif %}
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 70
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: {{ r.role }}
+                    app.kubernetes.io/instance: test-hbase
+                    app.kubernetes.io/name: hbase
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: hbase
+          env:
+            - name: FILE_LOG_DIRECTORY
+              value: /stackable/log/containerdebug
+            - name: FILE_LOG_MAX_FILES
+              value: "2"
+            - name: FILE_LOG_ROTATION_PERIOD
+              value: hourly
+            - name: HADOOP_CONF_DIR
+              value: /stackable/conf
+            - name: HBASE_CONF_DIR
+              value: /stackable/conf
+            - name: RUN_REGION_MOVER
+              value: "false"
+            - name: STACKABLE_LOG_DIR
+              value: /stackable/log
+          ports:
+            - name: {{ r.port_name }}
+              containerPort: {{ r.port }}
+              protocol: TCP
+            - name: ui-http
+              containerPort: {{ r.ui }}
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: {{ r.port_name }}
+            initialDelaySeconds: 4
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 120
+            successThreshold: 1
+          readinessProbe:
+            tcpSocket:
+              port: {{ r.port_name }}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 1
+            successThreshold: 1
+          livenessProbe:
+            tcpSocket:
+              port: {{ r.port_name }}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+            successThreshold: 1
+          resources:
+            requests:
+              cpu: {{ r.cpu_min }}
+              memory: 1Gi
+            limits:
+              cpu: "{{ r.cpu_max }}"
+              memory: 1Gi
+{#- The REST servers' listener is a PVC that outlives the pod, so its address stays stable for
+    clients; the masters' and region servers' is ephemeral. #}
+{%- if r.role == "restserver" %}
+  volumeClaimTemplates:
+    - metadata:
+        name: listener
+        annotations:
+          listeners.stackable.tech/listener-class: {{ dimensions.listener_class }}
+      spec:
+        storageClassName: listeners.stackable.tech
+{%- else %}
+      volumes:
+        - name: listener
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                annotations:
+                  listeners.stackable.tech/listener-class: {{ dimensions.listener_class }}
+              spec:
+                storageClassName: listeners.stackable.tech
+{%- endif %}
+status:
+  readyReplicas: 2
+  replicas: 2
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-hbase-{{ r.role }}
+  labels:
+    jig.stackable.tech/assertion: match
+  ownerReferences:
+    - apiVersion: hbase.stackable.tech/v1alpha1
+      controller: true
+      kind: HbaseCluster
+      name: test-hbase
+spec:
+  maxUnavailable: 1
+status:
+  expectedPods: 2
+  currentHealthy: 2
+  disruptionsAllowed: 1
+---
+{#- Every Listener is created by the listener-operator, named after its PVC and labelled from it:
+    `listener-<pod>` from the REST servers' PVC template, `<pod>-listener` from the others'
+    ephemeral volumes. #}
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+{%- if r.role == "restserver" %}
+  name: listener-test-hbase-restserver-default-0
+{%- else %}
+  name: test-hbase-{{ r.role }}-default-0-listener
+{%- endif %}
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: {{ r.role }}
+    app.kubernetes.io/instance: test-hbase
+{%- if r.role != "restserver" %}
+    app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+{%- endif %}
+    app.kubernetes.io/name: hbase
+    app.kubernetes.io/role-group: default
+    stackable.tech/vendor: Stackable
+spec:
+  className: {{ dimensions.listener_class }}
+  publishNotReadyAddresses: true
+  ports:
+    - name: {{ r.port_name }}
+      port: {{ r.port }}
+      protocol: TCP
+    - name: ui-http
+      port: {{ r.ui }}
+      protocol: TCP
+status:
+{%- if r.role == "restserver" %}
+  serviceName: listener-test-hbase-restserver-default-0
+{%- else %}
+  serviceName: test-hbase-{{ r.role }}-default-0-listener
+{%- endif %}
+  ingressAddresses:
+{%- if dimensions.listener_class == "cluster-internal" %}
+    - addressType: Hostname
+      ports:
+        {{ r.port_name }}: {{ r.port }}
+        ui-http: {{ r.ui }}
+{%- else %}
+    - addressType: IP
+{%- endif %}
+{%- endfor %}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: test-hbase-serviceaccount
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+    app.kubernetes.io/name: hbase
+  ownerReferences:
+    - apiVersion: hbase.stackable.tech/v1alpha1
+      controller: true
+      kind: HbaseCluster
+      name: test-hbase
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: test-hbase-rolebinding
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-hbase
+    app.kubernetes.io/managed-by: hbase.stackable.tech_hbasecluster
+    app.kubernetes.io/name: hbase
+  ownerReferences:
+    - apiVersion: hbase.stackable.tech/v1alpha1
+      controller: true
+      kind: HbaseCluster
+      name: test-hbase
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hbase-clusterrole
+subjects:
+  - kind: ServiceAccount
+    name: test-hbase-serviceaccount

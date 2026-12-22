@@ -1,0 +1,85 @@
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: hbase-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+# A console-only log4j2 configuration in place of the operator's.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hbase-log-config
+data:
+  log4j2.properties: |
+    rootLogger=INFO, STDOUT
+    appender.console.type = Console
+    appender.console.name = STDOUT
+    appender.console.layout.type = PatternLayout
+    appender.console.layout.pattern = [%-5level] %d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %c{1} - %msg%n
+---
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: hbase-znode
+    authentication:
+      tlsSecretClass: tls
+      kerberos:
+        secretClass: kerberos-{{ namespace }}
+    authorization:
+      opa:
+        configMapName: test-opa
+        package: hbase
+{%- for role in [["masters", 2], ["regionServers", 2], ["restServers", 1]] %}
+  {{ role[0] }}:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+        containers:
+          hbase:
+            custom:
+              configMap: hbase-log-config
+    roleGroups:
+      default:
+        replicas: {{ role[1] }}
+{%- endfor %}
+{%- for statefulset in [["master", 2], ["regionserver", 2], ["restserver", 1]] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ statefulset[0] }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: {{ statefulset[1] }}
+  replicas: {{ statefulset[1] }}
+{%- endfor %}
+---
+# The masters ask this OPA and not in dry-run mode, in which the authorizer skips the call.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-master-default
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  hbase-site.xml:
+    $jig/xml:
+      configuration:
+        property[name=hbase.security.authorization.opa.policy.url]:
+          value: http://test-opa-server.{{ namespace }}.svc.cluster.local:8081/v1/data/hbase/allow
+        property[name=hbase.security.authorization.opa.policy.dryrun]:
+          value: "false"

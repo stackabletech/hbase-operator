@@ -1,0 +1,44 @@
+# Each role's `/prof` endpoint profiles its own JVM with async-profiler and serves what it sampled.
+# ProfileOutputServlet answers 200 even for a file never written, so run_profiler.py waits for the
+# output and requires a sampled stack through the role's own package.
+dimensions:
+  - hbase_version
+  - hadoop_version
+  - zookeeper_version
+
+tasks:
+  - id: setup
+    steps:
+      - manifests: ../limit-range.yaml
+
+  - id: install-zookeeper
+    needs: [setup]
+    timeout: 10m
+    steps:
+      - manifests: ../zookeeper.yaml
+
+  - id: install-hdfs
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: ../hdfs.yaml
+
+  - id: install-hbase
+    needs: [install-hdfs]
+    timeout: 10m
+    steps:
+      - manifests: hbase.yaml
+
+  - id: test-runner
+    needs: [install-hdfs]
+    timeout: 5m
+    steps:
+      - manifests: ../test-runner.yaml
+
+  - id: check-profiling
+    needs: [install-hbase, test-runner]
+    timeout: 5m
+    steps:
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [master, "16010"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [regionserver, "16030"]}
+      - check: {program: run_profiler.py, pod: test-runner-0, args: [restserver, "8085"]}

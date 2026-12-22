@@ -1,0 +1,13 @@
+# Both NodePort, told apart by the annotation: the stock `external-unstable` is a NodePort too, so
+# without it a fallback to the role's class or a stock one would still pass.
+{%- for class in ["stable", "unstable"] %}
+---
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: ListenerClass
+metadata:
+  name: test-external-{{ class }}-{{ namespace }}
+spec:
+  serviceType: NodePort
+  serviceAnnotations:
+    test.stackable.tech/listener-class: {{ class }}
+{%- endfor %}

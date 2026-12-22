@@ -1,0 +1,53 @@
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+  masters:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 2
+        configOverrides:
+          hbase-site.xml:
+            # Ten minutes before a master declares a region server dead, so only the region mover
+            # can move regions within the case's deadline.
+            zookeeper.session.timeout: "600000"
+            # A region server that went away keeps its regions until it comes back, instead of the
+            # master reassigning them. Without these the regions would reach server 1 with a broken
+            # region mover too (HBASE-27551).
+            hbase.master.scp.retain.assignment: "true"
+            hbase.master.scp.retain.assignment.force: "true"
+  regionServers:
+    config:
+      # One of the two minutes is for the region mover.
+      gracefulShutdownTimeout: 2m
+      logging:
+        enableVectorAgent: false
+      regionMover:
+        runBeforeShutdown: true
+        ack: true
+        maxThreads: 1
+    roleGroups:
+      default:
+        replicas: 2
+  restServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 2

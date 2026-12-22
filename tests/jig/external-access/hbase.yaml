@@ -1,0 +1,50 @@
+# The role sets one class, and one rolegroup of each role but the masters overrides it.
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+  masters:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      listenerClass: test-external-unstable-{{ namespace }}
+    roleGroups:
+      external-unstable:
+        replicas: 2
+  regionServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      listenerClass: test-external-unstable-{{ namespace }}
+    roleGroups:
+      external-unstable:
+        replicas: 1
+      external-stable:
+        replicas: 1
+        config:
+          listenerClass: test-external-stable-{{ namespace }}
+  restServers:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+      listenerClass: test-external-stable-{{ namespace }}
+    roleGroups:
+      external-stable:
+        replicas: 1
+      external-unstable:
+        replicas: 1
+        config:
+          listenerClass: test-external-unstable-{{ namespace }}

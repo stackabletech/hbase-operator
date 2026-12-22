@@ -1,0 +1,81 @@
+# A REST server for `remove-restserver` to delete, and a region server rolegroup for
+# `replace-regionserver-rolegroup` to swap for `newrolegroup`.
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  image:
+    productVersion: "{{ dimensions.hbase_version.version }}"
+{%- if dimensions.hbase_version.custom_image %}
+    custom: "{{ dimensions.hbase_version.custom_image }}"
+{%- endif %}
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    hdfsConfigMapName: test-hdfs
+    zookeeperConfigMapName: test-znode
+{%- for role in ["masters", "regionServers", "restServers"] %}
+  {{ role }}:
+    config:
+      gracefulShutdownTimeout: 1m
+      logging:
+        enableVectorAgent: false
+    roleGroups:
+      default:
+        replicas: 1
+{%- endfor %}
+{%- for role in ["master", "regionserver", "restserver"] %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-hbase-{{ role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+{%- endfor %}
+{#- The controls for restserver-gone.yaml and default-replaced.yaml: an object the operator names
+    differently would otherwise pass there as absent. #}
+{%- for role in ["regionserver", "restserver"] %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-hbase-{{ role }}-default
+  labels:
+    jig.stackable.tech/assertion: match
+{%- for suffix in ["headless", "metrics"] %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-{{ role }}-default-{{ suffix }}
+  labels:
+    jig.stackable.tech/assertion: match
+{%- endfor %}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-hbase-{{ role }}
+  labels:
+    jig.stackable.tech/assertion: match
+{%- endfor %}
+---
+# The region server's per-pod Listener, and the Service listener-operator creates for it. Neither is
+# the hbase-operator's: they go with the pod's listener volume.
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+  name: test-hbase-regionserver-default-0-listener
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-hbase-regionserver-default-0-listener
+  labels:
+    jig.stackable.tech/assertion: match
