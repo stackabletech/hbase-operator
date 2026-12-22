@@ -28,7 +28,7 @@ Options:
 
 $ export \
     AWS_ACCESS_KEY_ID=myS3AccessKeyId \
-    AWS_SECRET_KEY=myS3SecretKey \
+    AWS_SECRET_ACCESS_KEY=myS3SecretKey \
     AWS_ENDPOINT=https://s3endpoint:9000/ \
     AWS_SSL_ENABLED=true \
     AWS_PATH_STYLE_ACCESS=true
@@ -56,3 +56,41 @@ However, the better approach is to create a Job:
 include::example$usage-guide/snapshot-export-job.yaml[]
 include::example$usage-guide/snapshot-export-secret.yaml[]
 ----
+
+If the certificate of the S3 endpoint is signed by a custom CA, the CA certificate must be added to a truststore which is passed to the JVM.
+First, create a Secret containing the CA certificate:
+
+[source,shell]
+----
+$ kubectl create secret generic s3-ca --from-file=ca.crt
+----
+
+Then add the following entries to the existing `env`, `volumeMounts` and `volumes` lists of the Job above, and replace its `command` and `args` with the `command` below.
+The Job then creates the truststore with the `keytool` contained in the HBase image before it starts the export:
+
+[source,yaml]
+----
+        env:
+        - name: JDK_JAVA_OPTIONS
+          value: -Djavax.net.ssl.trustStore=/tmp/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit
+        volumeMounts:
+        - name: s3-ca
+          mountPath: /stackable/s3-ca
+        command:
+        - /bin/bash
+        - -c
+        - |
+          set -e
+          keytool -importcert -noprompt -alias s3-ca -file /stackable/s3-ca/ca.crt \
+            -keystore /tmp/truststore.p12 -storetype pkcs12 -storepass changeit
+          exec export-snapshot-to-s3 --snapshot my-snapshot --copy-to s3a://hbase/my-snapshot --no-checksum-verify
+      volumes:
+      - name: s3-ca
+        secret:
+          secretName: s3-ca
+----
+
+The truststore is configured via `JDK_JAVA_OPTIONS` because the obvious alternatives do not work well here:
+
+* `HBASE_OPTS` set in the Job has no effect: `bin/hbase` sources `hbase-env.sh` from the master ConfigMap mounted at `/stackable/conf`, and that file always sets `HBASE_OPTS`, which replaces the value set in the Job.
+* `JAVA_TOOL_OPTIONS` is already set in some HBase images, and setting it in the Job would overwrite that value.
