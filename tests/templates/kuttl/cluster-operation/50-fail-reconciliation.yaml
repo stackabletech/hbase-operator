@@ -1,0 +1,15 @@
+---
+# A ZooKeeper discovery ConfigMap which does not exist lets every reconciliation fail in the
+# dereference step. The Pods keep running, because nothing is applied.
+#
+# The pause is only there to give the failed reconciliation a status change to assert on.
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+spec:
+  clusterConfig:
+    zookeeperConfigMapName: missing-zookeeper-config-map
+  clusterOperation:
+    stopped: false
+    reconciliationPaused: true

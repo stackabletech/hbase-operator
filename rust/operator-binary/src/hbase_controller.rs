@@ -23,9 +23,10 @@ use strum::{EnumDiscriminants, IntoStaticStr};
 
 use crate::{
     controller::{
+        Applied, KubernetesResources,
         apply::{self, Applier},
         build,
-        update_status::{self, update_status},
+        update_status::{self, update_status, update_status_after_error},
     },
     crd::v1alpha1,
 };
@@ -82,37 +83,52 @@ pub async fn reconcile_hbase(
         return Ok(Action::await_change());
     }
 
-    let hbase = hbase
-        .0
-        .as_ref()
-        .map_err(error_boundary::InvalidObject::clone)
-        .context(InvalidHBaseClusterSnafu)?;
-
     let client = &ctx.client;
 
-    let dereferenced_objects = crate::controller::dereference::dereference(client, hbase)
+    // The steps which can fail are run in a block, so that `?` leaves only the block and the
+    // status is still updated afterwards.
+    let result: Result<(&v1alpha1::HbaseCluster, KubernetesResources<Applied>)> = async {
+        let hbase = hbase
+            .0
+            .as_ref()
+            .map_err(error_boundary::InvalidObject::clone)
+            .context(InvalidHBaseClusterSnafu)?;
+
+        let dereferenced_objects = crate::controller::dereference::dereference(client, hbase)
+            .await
+            .context(DereferenceSnafu)?;
+
+        let validated_cluster = crate::controller::validate::validate_cluster(
+            hbase,
+            &ctx.operator_environment.image_repository,
+            dereferenced_objects,
+        )
+        .context(ValidateSnafu)?;
+
+        let resources = build::build(&validated_cluster, &client.kubernetes_cluster_info)
+            .context(BuildResourcesSnafu)?;
+
+        let applied = Applier::new(
+            client,
+            &validated_cluster,
+            ClusterResourceApplyStrategy::from(&hbase.spec.cluster_operation),
+            &hbase.spec.object_overrides,
+        )
+        .apply(resources)
         .await
-        .context(DereferenceSnafu)?;
+        .context(ApplyResourcesSnafu)?;
 
-    let validated_cluster = crate::controller::validate::validate_cluster(
-        hbase,
-        &ctx.operator_environment.image_repository,
-        dereferenced_objects,
-    )
-    .context(ValidateSnafu)?;
+        Ok((hbase, applied))
+    }
+    .await;
 
-    let resources = build::build(&validated_cluster, &client.kubernetes_cluster_info)
-        .context(BuildResourcesSnafu)?;
-
-    let applied = Applier::new(
-        client,
-        &validated_cluster,
-        ClusterResourceApplyStrategy::from(&hbase.spec.cluster_operation),
-        &hbase.spec.object_overrides,
-    )
-    .apply(resources)
-    .await
-    .context(ApplyResourcesSnafu)?;
+    let (hbase, applied) = match result {
+        Ok((hbase, applied)) => (hbase, applied),
+        Err(error) => {
+            update_status_after_error(client, &hbase).await;
+            return Err(error);
+        }
+    };
 
     update_status(client, hbase, &applied)
         .await
