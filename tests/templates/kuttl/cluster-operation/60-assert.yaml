@@ -1,0 +1,28 @@
+---
+# The status must show that the spec is applied once it can be reconciled again.
+apiVersion: kuttl.dev/v1beta1
+kind: TestAssert
+metadata:
+  name: fix-reconciliation
+timeout: 600
+resourceRefs:
+  - apiVersion: hbase.stackable.tech/v1alpha1
+    kind: HbaseCluster
+    name: test-hbase
+    ref: hbase
+assertAll:
+  - celExpr: hbase.status.observedGeneration == hbase.metadata.generation
+  - celExpr: hbase.status.reconciledByOperatorVersion != ""
+---
+apiVersion: hbase.stackable.tech/v1alpha1
+kind: HbaseCluster
+metadata:
+  name: test-hbase
+status:
+  conditions:
+    - type: Available
+      status: "True"
+    - type: ReconciliationPaused
+      status: "False"
+    - type: Stopped
+      status: "False"

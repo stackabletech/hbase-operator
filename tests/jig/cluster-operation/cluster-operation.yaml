@@ -1,6 +1,7 @@
 # Walks the cluster through running -> paused -> stopped -> running, checking the CR's conditions
 # and the StatefulSets, then deletes every object the operator applied and requires each back. A row
-# written before the pause has to read back after the restart and after the sweep.
+# written before the pause has to read back after the restart and after the sweep. At the end, a
+# reconciliation is made to fail and to recover.
 dimensions:
   # Newest only: it tests operator behaviour, which does not vary by version.
   - hbase_version: last
@@ -164,4 +165,49 @@ tasks:
     needs: [delete-owned-resources]
     timeout: 5m
     steps:
+      - *read-row
+
+  # A ZooKeeper discovery ConfigMap which does not exist lets every reconciliation fail in the
+  # dereference step. The Pods keep running, because nothing is applied.
+  #
+  # The pause is only there to give the failed reconciliation a status change to assert on.
+  - id: fail-reconciliation
+    needs: [read-row-after-sweep]
+    timeout: 5m
+    vars:
+      applied_generation:
+        apiVersion: hbase.stackable.tech/v1alpha1
+        kind: HbaseCluster
+        name: test-hbase
+        field: status.observedGeneration
+    steps:
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            clusterConfig:
+              zookeeperConfigMapName: missing-zookeeper-config-map
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+      - manifests: failed-assert.yaml
+
+  - id: fix-reconciliation
+    needs: [fail-reconciliation]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: hbase.stackable.tech/v1alpha1
+          kind: HbaseCluster
+          metadata:
+            name: test-hbase
+          spec:
+            clusterConfig:
+              zookeeperConfigMapName: test-znode
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: reconciled-assert.yaml
       - *read-row
